@@ -1,0 +1,205 @@
+modules:
+  jira:globalPage:
+    - key: formuvanta-global-page
+      title: FormuVanta
+      resource: formuvanta-ui
+      resolver:
+        function: main-resolver
+      layout: native
+  sql:
+    - key: main
+      engine: mysql
+  function:
+    - key: main-resolver
+      handler: index.handler
+    - key: enqueue-migrations
+      handler: schema-migration.enqueue
+    - key: run-migrations
+      handler: schema-migration.run
+      timeoutSeconds: 900
+    - key: run-demo-seed
+      handler: demo-seed.runSeed
+      timeoutSeconds: 900
+    - key: rovo-profile
+      handler: actions.getIngredientProfile
+    - key: rovo-compare
+      handler: actions.actionCompareSpecifications
+    - key: rovo-simulate
+      handler: actions.actionSimulateChange
+    - key: rovo-report
+      handler: actions.actionGetImpactReport
+    - key: rovo-lots
+      handler: actions.actionGetLotImpact
+    - key: rovo-review
+      handler: actions.actionCreateReviewTask
+  action:
+    - key: getIngredientProfile
+      name: Get ingredient profile
+      function: rovo-profile
+      actionVerb: GET
+      description: Retrieve an ingredient and its immutable specification version history.
+      inputs:
+        ingredientId:
+          title: Ingredient ID
+          type: string
+          required: true
+          description: The UUID of the ingredient.
+    - key: compareSpecifications
+      name: Compare specifications
+      function: rovo-compare
+      actionVerb: GET
+      description: Compare two immutable specification versions and surface unresolved, declaration, component, supplier, and evidence changes.
+      inputs:
+        beforeId:
+          title: Previous version ID
+          type: string
+          required: true
+          description: The UUID of the previous specification version.
+        afterId:
+          title: Proposed version ID
+          type: string
+          required: true
+          description: The UUID of the proposed specification version.
+    - key: simulateChange
+      name: Simulate change
+      function: rovo-simulate
+      actionVerb: CREATE
+      description: Create a deterministic immutable impact assessment from two versions. Unknown data remains unresolved.
+      inputs:
+        ingredientId:
+          title: Ingredient ID
+          type: string
+          required: true
+          description: The UUID of the ingredient being assessed.
+        previousVersionId:
+          title: Previous version ID
+          type: string
+          required: true
+          description: The UUID of the previous specification version.
+        proposedVersionId:
+          title: Proposed version ID
+          type: string
+          required: true
+          description: The UUID of the proposed specification version.
+        idempotencyKey:
+          title: Idempotency key
+          type: string
+          required: true
+          description: A unique key reused when retrying the same assessment request.
+    - key: getImpactReport
+      name: Get impact report
+      function: rovo-report
+      actionVerb: GET
+      description: Retrieve an evidence-backed persisted impact assessment and its findings.
+      inputs:
+        assessmentId:
+          title: Assessment ID
+          type: string
+          required: true
+          description: The UUID of the persisted impact assessment.
+    - key: getLotImpact
+      name: Get lot impact
+      function: rovo-lots
+      actionVerb: GET
+      description: Retrieve production lot and shipment impact using actual consumed ingredient versions.
+      inputs:
+        assessmentId:
+          title: Assessment ID
+          type: string
+          required: false
+          description: Optional assessment ID. If omitted, the action lists historical production context.
+    - key: createReviewTask
+      name: Create review task
+      function: rovo-review
+      actionVerb: CREATE
+      description: Create an authorized Jira review issue only after explicit confirmation. This action never approves release or disposition.
+      inputs:
+        findingId:
+          title: Finding ID
+          type: string
+          required: true
+          description: The UUID of the finding requiring review.
+        reviewerAccountId:
+          title: Jira reviewer account ID
+          type: string
+          required: true
+          description: The Atlassian account ID of the intended reviewer.
+        idempotencyKey:
+          title: Idempotency key
+          type: string
+          required: true
+          description: A unique key reused when retrying the same review request.
+        confirm:
+          title: Explicit confirmation
+          type: boolean
+          required: true
+          description: Must be true to perform the write.
+  rovo:agent:
+    - key: formuvanta-investigator
+      name: FormuVanta Investigator
+      description: Investigates supplier specification changes and explains downstream ingredient, product, lot, shipment, and evidence impacts.
+      prompt: |
+        Use only persisted FormuVanta application data and the listed actions.
+        Explain direct versus indirect impact and distinguish CONTAINS, CROSS_CONTACT, and MAY_CONTAIN.
+        Reference source evidence and impact finding IDs. Treat UNKNOWN, UNVERIFIED, and missing evidence as unresolved.
+        Never claim an ingredient or lot is safe, never certify food safety, and never approve release or disposition.
+        Before createReviewTask, restate the finding and ask for explicit confirmation.
+      conversationStarters:
+        - Which products are affected by the latest supplier change?
+        - Simulate adding soy to Dark Chocolate.
+        - Which production lots may be affected?
+        - Explain why Chocolate Cookies requires a quality review.
+        - Which quality approvals are outstanding?
+        - Show the evidence behind this impact assessment.
+      actions:
+        - getIngredientProfile
+        - compareSpecifications
+        - simulateChange
+        - getImpactReport
+        - getLotImpact
+        - createReviewTask
+  rovo:mcp:
+    - key: formuvanta-mcp
+      name: FormuVanta MCP
+      tools:
+        - getIngredientProfile
+        - compareSpecifications
+        - simulateChange
+        - getImpactReport
+        - getLotImpact
+        - createReviewTask
+  trigger:
+    - key: install-migrate
+      function: enqueue-migrations
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+  scheduledTrigger:
+    - key: retry-schema-migrations
+      function: enqueue-migrations
+      interval: hour
+  consumer:
+    - key: migration-consumer
+      queue: schema-migration-queue
+      function: run-migrations
+    - key: demo-seed-consumer
+      queue: demo-seed-queue
+      function: run-demo-seed
+resources:
+  - key: formuvanta-ui
+    path: static/formuvanta/dist
+permissions:
+  scopes:
+    - read:permission:jira
+    - write:jira-work
+app:
+  rovo:
+    tag: formu
+    description: Investigate ingredient specification changes and coordinate evidence-backed reviews.
+    keywords:
+      - ingredients
+      - impact
+      - quality
+  runtime:
+    name: nodejs26.x
+  id: ari:cloud:ecosystem::app/425b3362-e215-4bbc-9b96-54d16fef5361
