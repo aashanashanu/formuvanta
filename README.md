@@ -61,6 +61,8 @@ Phases 0–8 are implemented and Phase 9 (production distribution) is in progres
 
 ## Judge setup
 
+A full walkthrough is in the [Judge Guide](./docs/JUDGE_GUIDE.md). In short:
+
 1. Install the app on a Jira Cloud site using the installation link supplied with the submission (site admin rights required).
 2. Open **Apps → FormuVanta** from Jira. The first load can take up to a minute.
 3. As a Jira administrator, select **Load synthetic demo data**, confirm, then reload after a few seconds. The Overview should show 30 ingredients and 8 suppliers. The data is synthetic, and the button refuses to run if the site already has its own suppliers, ingredients, or products.
