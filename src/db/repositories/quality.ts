@@ -1,6 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import api, { route } from '@forge/api';
 import { sql } from '@forge/sql';
+
+import { idLabelMap, nameKey, replaceIdsWithLabels, resolveEntityLabels } from './names';
 
 interface TaskRow {
   id: string;
@@ -12,6 +14,28 @@ interface TaskRow {
 interface LinkRow {
   issue_key: string;
   issue_status: string;
+}
+interface CreationClaimRow {
+  quality_task_id: string;
+  jira_marker: string;
+  project_key: string;
+  actor_account_id: string;
+  jira_issue_id: string | null;
+  jira_issue_key: string | null;
+  state: string;
+  claim_token: string;
+}
+interface JiraIssue {
+  id: string;
+  key: string;
+  status: string;
+}
+interface ApprovalRow {
+  id: string;
+  quality_task_id: string;
+  reviewer_account_id: string;
+  decision: string;
+  rationale: string;
 }
 interface SettingRow { setting_value: string }
 interface FindingRow {
@@ -42,6 +66,7 @@ export interface QualityTaskView {
   idempotencyKey: string;
   issueKey: string | null;
   issueStatus: string | null;
+  findingLabel?: string;
 }
 
 export interface ProjectSetting {
@@ -57,10 +82,261 @@ function validateConfirmation(confirm: unknown): void {
   if (confirm !== true) throw new Error('Explicit confirmation is required for this write.');
 }
 
-function validateKey(value: unknown, field: string, min = 1, max = 255): void {
+function validateKey(value: unknown, field: string, min = 1, max = 255): asserts value is string {
   if (typeof value !== 'string' || value.length < min || value.length > max) {
     throw new Error(`${field} must be between ${min} and ${max} characters.`);
   }
+}
+
+function validateUuid(value: unknown, field: string): asserts value is string {
+  validateKey(value, field, 36, 36);
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)) {
+    throw new Error(`${field} must be a UUID.`);
+  }
+}
+
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function jiraStatusFromFields(fields: unknown): string {
+  const status = objectValue(objectValue(fields)?.status)?.name;
+  if (typeof status !== 'string' || status.length === 0 || status.length > 100) {
+    throw new Error('Jira returned an issue without a status.');
+  }
+  return status;
+}
+
+async function findJiraIssues(projectKey: string, marker: string, reconcileIds: number[] = []): Promise<JiraIssue[]> {
+  const response = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jql: `project = ${projectKey} AND labels = "${marker}"`,
+      fields: ['status'],
+      maxResults: 2,
+      ...(reconcileIds.length > 0 ? { reconcileIssues: reconcileIds } : {}),
+    }),
+  });
+  if (!response.ok) throw new Error(`Jira issue reconciliation failed (${response.status}).`);
+  const body = objectValue(await response.json());
+  if (!body || !Array.isArray(body.issues)) throw new Error('Jira returned an invalid issue-search response.');
+  return body.issues.map((value) => {
+    const issue = objectValue(value);
+    if (!issue || typeof issue.id !== 'string' || typeof issue.key !== 'string'
+        || issue.key.length === 0 || issue.key.length > 100) {
+      throw new Error('Jira returned an issue without an ID or key.');
+    }
+    return { id: issue.id, key: issue.key, status: jiraStatusFromFields(issue.fields) };
+  });
+}
+
+async function getJiraIssueStatus(issueKey: string): Promise<string> {
+  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=status`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error(`Jira issue status refresh failed (${response.status}).`);
+  const issue = objectValue(await response.json());
+  if (!issue) throw new Error('Jira returned an invalid issue response.');
+  return jiraStatusFromFields(issue.fields);
+}
+
+async function setCreationState(
+  taskId: string,
+  state: 'READY' | 'CREATING' | 'UNCERTAIN' | 'LINKED',
+  claimToken: string,
+  delayedRetry = false,
+): Promise<void> {
+  await sql.prepare(
+    `UPDATE quality_issue_creation_claims
+     SET state = ?, claim_token = ?,
+         claim_expires_at = ${delayedRetry ? 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)' : 'CURRENT_TIMESTAMP'}
+     WHERE quality_task_id = ?`,
+  ).bindParams(state, claimToken, taskId).execute();
+}
+
+async function ensureCreationClaim(
+  taskId: string,
+  marker: string,
+  projectKey: string,
+  actor: string,
+): Promise<CreationClaimRow> {
+  await sql.prepare(
+    `INSERT INTO quality_issue_creation_claims
+       (quality_task_id, jira_marker, project_key, actor_account_id, state, claim_token, claim_expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+     ON DUPLICATE KEY UPDATE quality_task_id = quality_task_id`,
+  ).bindParams(taskId, marker, projectKey, actor, 'READY', '').execute();
+  const result = await sql.prepare<CreationClaimRow>(
+    `SELECT quality_task_id, jira_marker, project_key, actor_account_id,
+            jira_issue_id, jira_issue_key, state, claim_token
+     FROM quality_issue_creation_claims WHERE quality_task_id = ?`,
+  ).bindParams(taskId).execute();
+  const claim = result.rows[0];
+  if (!claim || claim.jira_marker !== marker) throw new Error('Jira issue creation claim could not be verified.');
+  return claim;
+}
+
+async function saveCreatedJiraIssue(taskId: string, token: string, issueId: string, issueKey: string): Promise<void> {
+  await sql.prepare(
+    `UPDATE quality_issue_creation_claims
+     SET jira_issue_id = ?, jira_issue_key = ?, state = ?, claim_expires_at = CURRENT_TIMESTAMP
+     WHERE quality_task_id = ? AND claim_token = ?`,
+  ).bindParams(issueId, issueKey, 'UNCERTAIN', taskId, token).execute();
+  const result = await sql.prepare<{ jira_issue_id: string | null; jira_issue_key: string | null }>(
+    'SELECT jira_issue_id, jira_issue_key FROM quality_issue_creation_claims WHERE quality_task_id = ?',
+  ).bindParams(taskId).execute();
+  if (result.rows[0]?.jira_issue_id !== issueId || result.rows[0]?.jira_issue_key !== issueKey) {
+    throw new Error('The created Jira issue could not be saved for retry reconciliation.');
+  }
+}
+
+async function acquireCreationClaim(taskId: string): Promise<string | null> {
+  const token = randomUUID();
+  await sql.prepare(
+    `UPDATE quality_issue_creation_claims
+     SET state = ?, claim_token = ?, claim_expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)
+     WHERE quality_task_id = ? AND (
+       state = ? OR
+       (state IN (?, ?) AND claim_expires_at < CURRENT_TIMESTAMP)
+     )`,
+  ).bindParams('CREATING', token, taskId, 'READY', 'CREATING', 'UNCERTAIN').execute();
+  const result = await sql.prepare<{ state: string; claim_token: string }>(
+    'SELECT state, claim_token FROM quality_issue_creation_claims WHERE quality_task_id = ?',
+  ).bindParams(taskId).execute();
+  return result.rows[0]?.state === 'CREATING' && result.rows[0]?.claim_token === token ? token : null;
+}
+
+async function persistJiraIssue(
+  taskId: string,
+  issue: JiraIssue,
+  findingId: string,
+  assessmentId: string,
+  reviewerAccountId: string,
+  actor: string,
+): Promise<void> {
+  await sql.prepare(
+    `INSERT INTO jira_links (id, quality_task_id, issue_key, issue_status)
+     VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+  ).bindParams(deterministicId('jira-link', taskId), taskId, issue.key, issue.status).execute();
+  const link = await sql.prepare<LinkRow>(
+    'SELECT issue_key, issue_status FROM jira_links WHERE quality_task_id = ?',
+  ).bindParams(taskId).execute();
+  if (link.rows.length !== 1 || link.rows[0].issue_key !== issue.key) {
+    throw new Error('The Jira issue link conflicts with the quality task.');
+  }
+  await sql.prepare(
+    `INSERT INTO audit_events (id, assessment_id, actor_account_id, action, entity_type, entity_id, details)
+     VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+  ).bindParams(
+    deterministicId('audit', `${taskId}:jira-created`),
+    assessmentId, actor, 'CREATE_JIRA_REVIEW', 'QUALITY_TASK', taskId,
+    JSON.stringify({ issueKey: issue.key, findingId, reviewerAccountId }),
+  ).execute();
+  await setCreationState(taskId, 'LINKED', '');
+}
+
+async function createOrReconcileJiraIssue(input: {
+  taskId: string;
+  marker: string;
+  projectKey: string;
+  actor: string;
+  findingId: string;
+  assessmentId: string;
+  reviewerAccountId: string;
+  summary: string;
+  description: string;
+}): Promise<JiraIssue> {
+  const claim = await ensureCreationClaim(input.taskId, input.marker, input.projectKey, input.actor);
+  const issues = await findJiraIssues(claim.project_key, claim.jira_marker);
+  if (issues.length > 1) {
+    throw new Error('Multiple Jira issues share this request marker; no issue was linked. Manual reconciliation is required.');
+  }
+  if (issues.length === 1) {
+    await persistJiraIssue(
+      input.taskId, issues[0], input.findingId, input.assessmentId,
+      input.reviewerAccountId, claim.actor_account_id,
+    );
+    return issues[0];
+  }
+  if (claim.jira_issue_key && claim.jira_issue_id) {
+    const status = await getJiraIssueStatus(claim.jira_issue_key);
+    const issue = { id: claim.jira_issue_id, key: claim.jira_issue_key, status };
+    await persistJiraIssue(
+      input.taskId, issue, input.findingId, input.assessmentId,
+      input.reviewerAccountId, claim.actor_account_id,
+    );
+    return issue;
+  }
+
+  const token = await acquireCreationClaim(input.taskId);
+  if (!token) {
+    throw new Error('Jira issue creation is already in progress or awaiting reconciliation. Retry shortly.');
+  }
+
+  let response;
+  try {
+    response = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          project: { key: claim.project_key },
+          summary: input.summary,
+          description: adfText(input.description),
+          issuetype: { name: 'Task' },
+          assignee: { accountId: input.reviewerAccountId },
+          labels: [claim.jira_marker],
+        },
+      }),
+    });
+  } catch (cause) {
+    await setCreationState(input.taskId, 'UNCERTAIN', token, true);
+    throw new Error('Jira issue creation outcome is uncertain. Retry later to reconcile by its request marker.', { cause });
+  }
+  if (!response.ok) {
+    await setCreationState(input.taskId, response.status >= 500 ? 'UNCERTAIN' : 'READY', token, response.status >= 500);
+    throw new Error(`Jira issue creation failed (${response.status}). The task can be retried safely.`);
+  }
+  const created = objectValue(await response.json());
+  if (typeof created?.id !== 'string' || typeof created.key !== 'string'
+      || created.key.length === 0 || created.key.length > 100 || !/^\d+$/.test(created.id)) {
+    await setCreationState(input.taskId, 'UNCERTAIN', token, true);
+    throw new Error('Jira created an issue but returned no usable issue ID or key; retry to reconcile it.');
+  }
+  const issueId = Number(created.id);
+  if (!Number.isSafeInteger(issueId)) {
+    await setCreationState(input.taskId, 'UNCERTAIN', token, true);
+    throw new Error('Jira created an issue with an unsupported ID; retry to reconcile it by marker.');
+  }
+  await saveCreatedJiraIssue(input.taskId, token, created.id, created.key);
+  let reconciled: JiraIssue[];
+  try {
+    reconciled = await findJiraIssues(claim.project_key, claim.jira_marker, [issueId]);
+  } catch (cause) {
+    try {
+      const status = await getJiraIssueStatus(created.key);
+      reconciled = [{ id: created.id, key: created.key, status }];
+    } catch (statusCause) {
+      throw new Error('Jira created the issue but status reconciliation failed. Retry to link the existing issue.', {
+        cause: statusCause instanceof Error ? statusCause : cause,
+      });
+    }
+  }
+  if (reconciled.length === 0) {
+    const status = await getJiraIssueStatus(created.key);
+    reconciled = [{ id: created.id, key: created.key, status }];
+  }
+  if (reconciled.length !== 1 || reconciled[0].key !== created.key) {
+    throw new Error('Jira created the issue but marker reconciliation found a conflict. Retry later; no second issue was created.');
+  }
+  await persistJiraIssue(
+    input.taskId, reconciled[0], input.findingId, input.assessmentId,
+    input.reviewerAccountId, claim.actor_account_id,
+  );
+  return reconciled[0];
 }
 
 export async function getProjectSetting(): Promise<ProjectSetting> {
@@ -112,7 +388,20 @@ export async function listQualityTasks(): Promise<QualityTaskView[]> {
       issueStatus: links.rows[0]?.issue_status ?? null,
     });
   }
-  return views;
+  const findings = views.length === 0 ? { rows: [] as { id: string; entity_type: string; entity_id: string }[] }
+    : await sql.prepare<{ id: string; entity_type: string; entity_id: string }>(
+      `SELECT id, entity_type, entity_id FROM impact_findings WHERE id IN (${views.map(() => '?').join(', ')})`,
+    ).bindParams(...views.map((view) => view.findingId)).execute();
+  const labels = await resolveEntityLabels(findings.rows.map((row) => ({ type: row.entity_type, id: row.entity_id })));
+  return views.map((view) => {
+    const finding = findings.rows.find((row) => row.id === view.findingId);
+    return {
+      ...view,
+      findingLabel: finding
+        ? `${finding.entity_type.replace('_', ' ')}: ${labels.get(nameKey(finding.entity_type, finding.entity_id)) ?? finding.entity_id}`
+        : view.findingId,
+    };
+  });
 }
 
 function adfText(text: string): { type: 'doc'; version: 1; content: object[] } {
@@ -133,7 +422,7 @@ export async function createReviewTask(input: {
   confirm: boolean;
 }, actor: string): Promise<QualityTaskView> {
   validateConfirmation(input.confirm);
-  validateKey(input.findingId, 'findingId', 36, 36);
+  validateUuid(input.findingId, 'findingId');
   validateKey(input.idempotencyKey, 'idempotencyKey');
   validateKey(input.reviewerAccountId, 'reviewerAccountId', 1, 128);
 
@@ -153,16 +442,6 @@ export async function createReviewTask(input: {
     const task = existingTask.rows[0];
     if (task.finding_id !== input.findingId || task.reviewer_account_id !== input.reviewerAccountId) {
       throw new Error('Idempotency key already belongs to a different review request.');
-    }
-    const link = await sql.prepare<LinkRow>(
-      'SELECT issue_key, issue_status FROM jira_links WHERE quality_task_id = ?',
-    ).bindParams(task.id).execute();
-    if (link.rows.length === 1) {
-      return {
-        id: task.id, findingId: task.finding_id, status: task.status,
-        reviewerAccountId: task.reviewer_account_id, idempotencyKey: task.idempotency_key,
-        issueKey: link.rows[0].issue_key, issueStatus: link.rows[0].issue_status,
-      };
     }
   }
 
@@ -196,12 +475,20 @@ export async function createReviewTask(input: {
   ).bindParams(findingRow.assessment_id, change.rows[0].proposed_version_id).execute();
   if (evidence.rows.length > 500) throw new Error('Evidence detail limit exceeded.');
   const references = [...new Set(evidence.rows.map((row) => row.reference))].sort().join(', ') || 'None recorded';
+  const labels = await resolveEntityLabels([
+    { type: findingRow.entity_type, id: findingRow.entity_id },
+    { type: 'INGREDIENT', id: change.rows[0].ingredient_id },
+    { type: 'IMPACT_ASSESSMENT', id: findingRow.assessment_id },
+  ]);
+  const entityLabel = labels.get(nameKey(findingRow.entity_type, findingRow.entity_id)) ?? findingRow.entity_id;
+  const ingredientLabel = labels.get(nameKey('INGREDIENT', change.rows[0].ingredient_id)) ?? change.rows[0].ingredient_id;
+  const readableFinding = replaceIdsWithLabels(findingRow.description, idLabelMap(labels));
   const description = [
-    `FormuVanta finding: ${findingRow.description}`,
-    `Ingredient ID: ${change.rows[0].ingredient_id}`,
+    `FormuVanta finding: ${readableFinding}`,
+    `Ingredient: ${ingredientLabel} (${change.rows[0].ingredient_id})`,
     `Change event ID: ${assessment.rows[0].change_event_id}`,
-    `Assessment ID: ${findingRow.assessment_id}`,
-    `Affected entity: ${findingRow.entity_type} / ${findingRow.entity_id}`,
+    `Assessment: ${labels.get(nameKey('IMPACT_ASSESSMENT', findingRow.assessment_id)) ?? findingRow.assessment_id} (${findingRow.assessment_id})`,
+    `Affected entity: ${findingRow.entity_type.replace('_', ' ')} ${entityLabel} (${findingRow.entity_id})`,
     `Severity: ${findingRow.severity}; evidence: ${findingRow.evidence_status}`,
     `Evidence references: ${references}`,
     'Decision in this issue coordinates review only. FormuVanta does not certify food safety or release product.',
@@ -211,6 +498,15 @@ export async function createReviewTask(input: {
     'SELECT issue_key, issue_status FROM jira_links WHERE quality_task_id = ?',
   ).bindParams(task.id).execute();
   if (existingLink.rows.length === 1) {
+    const claim = await sql.prepare<{ actor_account_id: string }>(
+      'SELECT actor_account_id FROM quality_issue_creation_claims WHERE quality_task_id = ?',
+    ).bindParams(task.id).execute();
+    await persistJiraIssue(
+      task.id,
+      { id: '', key: existingLink.rows[0].issue_key, status: existingLink.rows[0].issue_status },
+      input.findingId, findingRow.assessment_id, input.reviewerAccountId,
+      claim.rows[0]?.actor_account_id ?? actor,
+    );
     return {
       id: task.id, findingId: task.finding_id, status: task.status,
       reviewerAccountId: task.reviewer_account_id, idempotencyKey: task.idempotency_key,
@@ -218,43 +514,40 @@ export async function createReviewTask(input: {
     };
   }
 
-  const response = await api.asUser().requestJira(route`/rest/api/3/issue`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fields: {
-        project: { key: setting.projectKey },
-        summary: `FormuVanta quality review: ${findingRow.entity_type} ${findingRow.entity_id}`,
-        description: adfText(description),
-        issuetype: { name: 'Task' },
-        assignee: { accountId: input.reviewerAccountId },
-      },
-    }),
+  const marker = `formuvanta-${createHash('sha256').update(input.idempotencyKey).digest('hex')}`;
+  const issue = await createOrReconcileJiraIssue({
+    taskId: task.id,
+    marker,
+    projectKey: setting.projectKey,
+    actor,
+    findingId: input.findingId,
+    assessmentId: findingRow.assessment_id,
+    reviewerAccountId: input.reviewerAccountId,
+    summary: `FormuVanta quality review: ${findingRow.entity_type.replace('_', ' ')} ${entityLabel}`,
+    description,
   });
-  if (!response.ok) {
-    throw new Error(`Jira issue creation failed (${response.status}). The quality task remains pending for retry.`);
-  }
-  const created = await response.json() as { key?: string };
-  if (!created.key) throw new Error('Jira issue creation succeeded without an issue key.');
-
-  await sql.prepare(
-    `INSERT INTO jira_links (id, quality_task_id, issue_key, issue_status)
-     VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
-  ).bindParams(deterministicId('jira-link', task.id), task.id, created.key, 'OPEN').execute();
-  await sql.prepare(
-    `INSERT INTO audit_events (id, assessment_id, actor_account_id, action, entity_type, entity_id, details)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).bindParams(
-    deterministicId('audit', `${task.id}:jira-created`),
-    findingRow.assessment_id, actor, 'CREATE_JIRA_REVIEW',
-    'QUALITY_TASK', task.id,
-    JSON.stringify({ issueKey: created.key, findingId: input.findingId, reviewerAccountId: input.reviewerAccountId }),
-  ).execute();
   return {
     id: task.id, findingId: task.finding_id, status: task.status,
     reviewerAccountId: task.reviewer_account_id, idempotencyKey: task.idempotency_key,
-    issueKey: created.key, issueStatus: 'OPEN',
+    issueKey: issue.key, issueStatus: issue.status,
   };
+}
+
+export async function refreshQualityTaskStatus(qualityTaskId: string): Promise<{ issueKey: string; issueStatus: string }> {
+  validateUuid(qualityTaskId, 'qualityTaskId');
+  const task = await sql.prepare<{ id: string }>(
+    'SELECT id FROM quality_tasks WHERE id = ?',
+  ).bindParams(qualityTaskId).execute();
+  if (task.rows.length !== 1) throw new Error('Quality task not found.');
+  const links = await sql.prepare<LinkRow>(
+    'SELECT issue_key, issue_status FROM jira_links WHERE quality_task_id = ?',
+  ).bindParams(qualityTaskId).execute();
+  if (links.rows.length !== 1) throw new Error('Quality task has no linked Jira issue to refresh.');
+  const issueStatus = await getJiraIssueStatus(links.rows[0].issue_key);
+  await sql.prepare(
+    'UPDATE jira_links SET issue_status = ? WHERE quality_task_id = ?',
+  ).bindParams(issueStatus, qualityTaskId).execute();
+  return { issueKey: links.rows[0].issue_key, issueStatus };
 }
 
 export async function recordQualityDecision(input: {
@@ -265,7 +558,7 @@ export async function recordQualityDecision(input: {
   confirm: boolean;
 }, actor: string): Promise<{ id: string; decision: string }> {
   validateConfirmation(input.confirm);
-  validateKey(input.qualityTaskId, 'qualityTaskId', 36, 36);
+  validateUuid(input.qualityTaskId, 'qualityTaskId');
   validateKey(input.idempotencyKey, 'idempotencyKey');
   if (typeof input.rationale !== 'string' || input.rationale.length < 5 || input.rationale.length > 4000) {
     throw new Error('Decision rationale must be 5 to 4000 characters.');
@@ -278,28 +571,42 @@ export async function recordQualityDecision(input: {
   ).bindParams(input.qualityTaskId).execute();
   if (task.rows.length !== 1) throw new Error('Quality task not found.');
 
-  const existing = await sql.prepare<{ id: string; decision: string }>(
-    'SELECT id, decision FROM approvals WHERE idempotency_key = ?',
-  ).bindParams(input.idempotencyKey).execute();
-  if (existing.rows.length === 1) return existing.rows[0];
+  const finding = await sql.prepare<{ assessment_id: string }>(
+    'SELECT assessment_id FROM impact_findings WHERE id = ?',
+  ).bindParams(task.rows[0].finding_id).execute();
+  if (finding.rows.length !== 1) throw new Error('Quality task finding not found.');
 
   const approvalId = deterministicId('approval', input.idempotencyKey);
   await sql.prepare(
     `INSERT INTO approvals (id, quality_task_id, reviewer_account_id, decision, rationale, idempotency_key)
      VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
-  ).bindParams(approvalId, input.qualityTaskId, actor, input.decision, input.rationale, input.idempotencyKey).execute();
+  ).bindParams(
+    approvalId, input.qualityTaskId, actor, input.decision, input.rationale, input.idempotencyKey,
+  ).execute();
+  const approval = await sql.prepare<ApprovalRow>(
+    `SELECT id, quality_task_id, reviewer_account_id, decision, rationale
+     FROM approvals WHERE idempotency_key = ?`,
+  ).bindParams(input.idempotencyKey).execute();
+  const saved = approval.rows[0];
+  if (!saved
+      || saved.id !== approvalId
+      || saved.quality_task_id !== input.qualityTaskId
+      || saved.reviewer_account_id !== actor
+      || saved.decision !== input.decision
+      || saved.rationale !== input.rationale) {
+    throw new Error('Decision idempotency key already belongs to a different decision request.');
+  }
   await sql.prepare(
     'UPDATE quality_tasks SET status = ? WHERE id = ?',
   ).bindParams(input.decision === 'NEEDS_REVIEW' ? 'OPEN' : 'COMPLETE', input.qualityTaskId).execute();
   await sql.prepare(
     `INSERT INTO audit_events (id, assessment_id, actor_account_id, action, entity_type, entity_id, details)
-     SELECT ?, assessment_id, ?, ?, ?, ?, ? FROM impact_assessments
-     WHERE id = (SELECT assessment_id FROM impact_findings WHERE id = ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
   ).bindParams(
     deterministicId('audit', `${approvalId}:decision`),
+    finding.rows[0].assessment_id,
     actor, 'RECORD_QUALITY_DECISION', 'QUALITY_TASK', input.qualityTaskId,
     JSON.stringify({ decision: input.decision, rationale: input.rationale, idempotencyKey: input.idempotencyKey }),
-    task.rows[0].finding_id,
   ).execute();
-  return { id: approvalId, decision: input.decision };
+  return { id: saved.id, decision: saved.decision };
 }

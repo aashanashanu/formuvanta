@@ -17,6 +17,7 @@ function App() {
   const [seedStatus, setSeedStatus] = useState('');
   const [seedPending, setSeedPending] = useState(false);
   const [view, setView] = useState<'registry' | 'impact'>('impact');
+  const [registryVisited, setRegistryVisited] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -123,9 +124,13 @@ function App() {
           <>
             <nav className="primary-tabs" aria-label="Primary workspace">
               <button type="button" className={view === 'impact' ? 'active' : ''} onClick={() => setView('impact')}>Impact workspace</button>
-              <button type="button" className={view === 'registry' ? 'active' : ''} onClick={() => setView('registry')}>Specification registry</button>
+              <button type="button" className={view === 'registry' ? 'active' : ''} onClick={() => {
+                setView('registry');
+                setRegistryVisited(true);
+              }}>Specification registry</button>
             </nav>
-            {view === 'impact' ? <ImpactWorkspace /> : <Registry />}
+            <div hidden={view !== 'impact'}><ImpactWorkspace /></div>
+            {registryVisited && <div hidden={view !== 'registry'}><Registry /></div>}
           </>
         )}
       </main>

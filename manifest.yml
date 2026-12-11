@@ -86,6 +86,11 @@ modules:
           type: string
           required: true
           description: A unique key reused when retrying the same assessment request.
+        confirm:
+          title: Explicit confirmation
+          type: boolean
+          required: true
+          description: Must be true to create and persist the impact assessment.
     - key: getImpactReport
       name: Get impact report
       function: rovo-report
@@ -143,7 +148,8 @@ modules:
         Explain direct versus indirect impact and distinguish CONTAINS, CROSS_CONTACT, and MAY_CONTAIN.
         Reference source evidence and impact finding IDs. Treat UNKNOWN, UNVERIFIED, and missing evidence as unresolved.
         Never claim an ingredient or lot is safe, never certify food safety, and never approve release or disposition.
-        Before createReviewTask, restate the finding and ask for explicit confirmation.
+        Before simulateChange, summarize the ingredient and proposed version and ask for explicit confirmation.
+        Before createReviewTask, restate the finding and reviewer and ask for explicit confirmation.
       conversationStarters:
         - Which products are affected by the latest supplier change?
         - Simulate adding soy to Dark Chocolate.
@@ -191,6 +197,7 @@ resources:
 permissions:
   scopes:
     - read:permission:jira
+    - read:jira-work
     - write:jira-work
 app:
   rovo:

@@ -67,6 +67,7 @@ export async function actionSimulateChange(payload: ActionPayload, context?: unk
       || typeof input.idempotencyKey !== 'string') {
     throw new Error('Ingredient, previous version, proposed version, and idempotencyKey are required.');
   }
+  if (input.confirm !== true) throw new Error('Explicit confirmation is required to create an impact assessment.');
   const actor = accountId(context);
   return createImpactAssessment({
     ingredientId: input.ingredientId,
@@ -89,21 +90,29 @@ export async function actionGetImpactReport(payload: ActionPayload): Promise<unk
 
 export async function actionGetLotImpact(payload: ActionPayload): Promise<unknown> {
   const input = inputs(payload);
-  const rows = await listProductionAndShipments();
-  if (typeof input.assessmentId === 'string') {
+  if (input.assessmentId !== undefined) {
+    if (typeof input.assessmentId !== 'string') throw new Error('assessmentId must be a UUID when provided.');
+    validateUuid(input.assessmentId, 'assessmentId');
     const report = await listImpactAssessment(input.assessmentId);
     if (!report) throw new Error('Impact assessment not found.');
+    const rows = await listProductionAndShipments();
     const lotIds = new Set(report.impactedLotIds);
     const shipmentIds = new Set(report.impactedShipmentIds);
+    const shipments = rows
+      .filter((row) => lotIds.has(row.lotId))
+      .flatMap((row) => row.shipmentIds
+        .map((shipmentId, index) => ({ id: shipmentId, reference: row.shipmentReferences[index] }))
+        .filter((shipment) => shipmentIds.has(shipment.id) && shipment.reference !== undefined))
+      .filter((shipment, index, matches) => matches.findIndex((item) => item.id === shipment.id) === index);
     return {
       assessmentId: input.assessmentId,
       lots: rows.filter((row) => lotIds.has(row.lotId)),
-      shipments: rows.flatMap((row) => row.shipmentReferences)
-        .filter((reference, index, items) => items.indexOf(reference) === index),
+      shipments: shipments.map((shipment) => shipment.reference),
       shipmentIds: [...shipmentIds].sort(),
       safetyNotice: 'Lot and shipment impact is based on actual consumed ingredient versions, not the latest specification.',
     };
   }
+  const rows = await listProductionAndShipments();
   return {
     lots: rows,
     safetyNotice: 'Lot and shipment impact is available for a selected assessment.',

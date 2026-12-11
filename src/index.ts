@@ -4,15 +4,23 @@ import { enqueueSeed } from './demo-seed';
 import { listAllergens, listIngredients, listIngredientVersions, listSuppliers } from './db/repositories/registry';
 import { getSpecification } from './db/repositories/specifications';
 import { compareSpecifications } from './domain/compare-specifications';
-import { parseAllergen, parseIngredient, parseSupplier, parseVersion } from './domain/registry-input';
-import { createAllergen, createIngredient, createSupplier, createVersion } from './db/repositories/registry-write';
+import {
+  parseAllergen, parseFacility, parseIngredient, parseProduct, parseProductLabel,
+  parseProductionLot, parseRecipe, parseShipment, parseSupplier, parseVersion,
+} from './domain/registry-input';
+import {
+  createAllergen, createFacility, createIngredient, createProduct, createProductLabel,
+  createProductionLot, createRecipe, createShipment, createSupplier, createVersion,
+} from './db/repositories/registry-write';
+import { getManagementCatalog } from './db/repositories/management';
 import { requireJiraAdmin } from './authorization';
 import { enqueue as enqueueMigrations } from './schema-migration';
 import type { FoundationStatus } from './shared/contracts';
 import { createImpactAssessment, listImpactAssessment, listImpactAssessments } from './db/repositories/impact';
 import { getDashboard, listAudit, listProductionAndShipments, listProductsAndLabels } from './db/repositories/ui';
 import {
-  createReviewTask, getProjectSetting, listQualityTasks, recordQualityDecision, setProjectSetting,
+  createReviewTask, getProjectSetting, listQualityTasks, recordQualityDecision,
+  refreshQualityTaskStatus, setProjectSetting,
 } from './db/repositories/quality';
 
 const resolver = new Resolver();
@@ -105,6 +113,31 @@ resolver.define('createIngredientVersion', async ({ payload, context }) => {
   return createVersion(input, await requireJiraAdmin(context.accountId));
 });
 
+resolver.define('getManagementCatalog', async ({ context }) => {
+  if (typeof context.accountId !== 'string' || context.accountId.length === 0) {
+    throw new Error('An authenticated user is required.');
+  }
+  return getManagementCatalog();
+});
+
+resolver.define('createRecipe', async ({ payload, context }) =>
+  createRecipe(parseRecipe(payload), await requireJiraAdmin(context.accountId)));
+
+resolver.define('createProduct', async ({ payload, context }) =>
+  createProduct(parseProduct(payload), await requireJiraAdmin(context.accountId)));
+
+resolver.define('createProductLabel', async ({ payload, context }) =>
+  createProductLabel(parseProductLabel(payload), await requireJiraAdmin(context.accountId)));
+
+resolver.define('createFacility', async ({ payload, context }) =>
+  createFacility(parseFacility(payload), await requireJiraAdmin(context.accountId)));
+
+resolver.define('createProductionLot', async ({ payload, context }) =>
+  createProductionLot(parseProductionLot(payload), await requireJiraAdmin(context.accountId)));
+
+resolver.define('createShipment', async ({ payload, context }) =>
+  createShipment(parseShipment(payload), await requireJiraAdmin(context.accountId)));
+
 resolver.define('createImpactAssessment', async ({ payload, context }) => {
   if (typeof context.accountId !== 'string' || context.accountId.length === 0
       || typeof payload !== 'object' || payload === null
@@ -190,6 +223,16 @@ resolver.define('listQualityTasks', async ({ context }) => {
     throw new Error('An authenticated user is required.');
   }
   return listQualityTasks();
+});
+
+resolver.define('refreshQualityTaskStatus', async ({ payload, context }) => {
+  if (typeof context.accountId !== 'string' || context.accountId.length === 0
+      || typeof payload !== 'object' || payload === null
+      || typeof payload.qualityTaskId !== 'string') {
+    throw new Error('An authenticated user and quality task ID are required.');
+  }
+  await requireJiraAdmin(context.accountId);
+  return refreshQualityTaskStatus(payload.qualityTaskId);
 });
 
 resolver.define('createQualityReviewTask', async ({ payload, context }) => {

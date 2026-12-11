@@ -30,7 +30,7 @@ function StatusOptions() {
 }
 
 function RequestId({ value }: { value: string }) {
-  return <p className="registry-hint">Request ID: <code>{value}</code>. If a save fails, retry unchanged to resume it safely.</p>;
+  return <details className="registry-hint"><summary>Retry safety</summary>If a save fails, retry unchanged to resume it safely. Request ID: <code>{value}</code></details>;
 }
 
 export default function Registry() {
@@ -55,6 +55,8 @@ export default function Registry() {
   }));
   const [declarations, setDeclarations] = useState<Declaration[]>([]);
   const [components, setComponents] = useState<Component[]>([]);
+  const [allIngredients, setAllIngredients] = useState<{ id: string; label: string }[]>([]);
+  const [componentVersions, setComponentVersions] = useState<Record<string, IngredientVersion[]>>({});
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const comparisonGeneration = useRef(0);
   const profileGeneration = useRef(0);
@@ -74,10 +76,24 @@ export default function Registry() {
         setSuppliers(nextSuppliers);
         setAllergens(nextAllergens);
         setSupplierId((current) => nextSuppliers.some((item) => item.id === current) ? current : nextSuppliers[0]?.id ?? '');
+        return Promise.all(nextSuppliers.map((supplier) => call<Ingredient[]>('listIngredients', { supplierId: supplier.id, limit: 100 })
+          .then((items) => items.map((item) => ({ id: item.id, label: `${item.name} — ${supplier.name}` })))));
       })
+      .then((groups) => { if (active && groups) setAllIngredients(groups.flat().sort((a, b) => a.label.localeCompare(b.label))); })
       .catch((cause: unknown) => { if (active) setError(message(cause)); });
     return () => { active = false; };
   }, [refresh]);
+
+  async function pickComponentIngredient(index: number, id: string) {
+    setComponents((current) => current.map((entry, i) => i === index ? { ingredientId: id, versionId: '' } : entry));
+    if (!id || componentVersions[id]) return;
+    try {
+      const items = await call<IngredientVersion[]>('listIngredientVersions', { ingredientId: id, limit: 100 });
+      setComponentVersions((current) => ({ ...current, [id]: items }));
+    } catch (cause: unknown) {
+      setError(message(cause));
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -241,7 +257,7 @@ export default function Registry() {
           </select>
         </label>
       </div>
-      {ingredientId && <p className="registry-hint">Ingredient ID: <code>{ingredientId}</code></p>}
+      {ingredientId && <details className="registry-hint"><summary>Technical ID (for Rovo and MCP tools)</summary>Ingredient ID: <code>{ingredientId}</code></details>}
       {ingredientId && (
         <div>
           <h3>Version history</h3>
@@ -250,7 +266,7 @@ export default function Registry() {
               <li key={version.id}>
                 <button type="button" onClick={() => void openProfile(version.id)}>Version {version.version_number}</button>
                 {' '}— {version.effective_date} — {version.verification_status}
-                <br /><code>{version.id}</code>
+                <details className="registry-hint"><summary>Technical ID</summary><code>{version.id}</code></details>
               </li>
             ))}</ul>
           )}
@@ -353,11 +369,15 @@ export default function Registry() {
           ))}
           <button type="button" onClick={() => setDeclarations([...declarations, { allergenId: '', declarationType: 'CONTAINS', evidenceStatus: 'UNKNOWN' }])}>Add declaration</button>
           <h4>Nested components</h4>
-          <p className="registry-hint">Use the ingredient and version IDs from their registry profiles.</p>
+          <p className="registry-hint">Choose an existing ingredient and one of its published versions.</p>
           {components.map((item, index) => (
             <div className="registry-row" key={index}>
-              <label>Ingredient ID<input value={item.ingredientId} onChange={(event) => setComponents(components.map((entry, i) => i === index ? { ...entry, ingredientId: event.target.value } : entry))} /></label>
-              <label>Version ID<input value={item.versionId} onChange={(event) => setComponents(components.map((entry, i) => i === index ? { ...entry, versionId: event.target.value } : entry))} /></label>
+              <label>Ingredient<select value={item.ingredientId} onChange={(event) => void pickComponentIngredient(index, event.target.value)}>
+                <option value="">Select ingredient</option>{allIngredients.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+              </select></label>
+              <label>Version<select value={item.versionId} disabled={!item.ingredientId} onChange={(event) => setComponents(components.map((entry, i) => i === index ? { ...entry, versionId: event.target.value } : entry))}>
+                <option value="">Select version</option>{(componentVersions[item.ingredientId] ?? []).map((entry) => <option key={entry.id} value={entry.id}>Version {entry.version_number} ({entry.effective_date})</option>)}
+              </select></label>
               <button type="button" onClick={() => setComponents(components.filter((_, i) => i !== index))}>Remove</button>
             </div>
           ))}

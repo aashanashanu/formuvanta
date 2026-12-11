@@ -50,6 +50,10 @@ flowchart LR
 - Forge SQL isolates databases by installation and does not support foreign keys. Services must validate referenced records before writes; database indexes are not referential-integrity enforcement.
 - `CONTAINS`, `CROSS_CONTACT`, and `MAY_CONTAIN` remain distinct. `UNKNOWN` and `UNVERIFIED` are not equivalent to safe.
 - Historical lot impact is computed from the actual ingredient versions consumed, not the latest specification.
+- Impact assessments preserve typed dependency paths, source-evidence references, and unresolved details for reload; allergen expectations are deterministically derived from the projected formulation and compared with each affected label version. Findings never modify label declarations.
+- Management writes are Jira-admin-only, append-only operations. Recipes, products, label versions and declarations, facilities, lots and their actual consumptions, and shipments and their lot links are created as one idempotent audited operation; referenced records are validated and incomplete operations stay hidden.
+- The impact explorer renders persisted path edges and their typed relationships. It does not draw a direct changed-ingredient edge to every downstream finding; indirect paths remain visible through their actual intermediate entities.
+- Jira review creation persists a request marker and an expiring SQL claim before calling Jira, adds that marker to the issue, and reconciles it through Jira's enhanced JQL search before retrying or linking. Decision retries verify the complete idempotency payload and repeat the missing status/audit writes; cached Jira issue status is refreshed through the authenticated Jira API.
 - A finding may require review but cannot automatically rewrite a label, release a lot, or make a food-safety certification.
 - Writes require server-side input validation, tenant-aware authorization, explicit confirmation where specified, parameterized SQL, and idempotency.
 - Nested ingredient traversal must detect cycles and avoid exposing unrelated tenant data.

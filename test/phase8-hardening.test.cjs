@@ -8,6 +8,13 @@ test('Phase 8 scenario safeguards remain explicit in implementation', () => {
   const comparison = fs.readFileSync('src/domain/compare-specifications.ts', 'utf8');
   const actions = fs.readFileSync('src/actions.ts', 'utf8');
   const manifest = fs.readFileSync('manifest.yml', 'utf8');
+  const resolver = fs.readFileSync('src/index.ts', 'utf8');
+  for (const name of [
+    'createRecipe', 'createProduct', 'createProductLabel', 'createFacility',
+    'createProductionLot', 'createShipment',
+  ]) {
+    assert.match(resolver, new RegExp(`resolver\\.define\\('${name}'[\\s\\S]*requireJiraAdmin\\(context\\.accountId\\)`));
+  }
   assert.match(impact, /cycleDetected/);
   assert.match(impact, /unresolved/);
   assert.match(impact, /nestedIngredients/);
@@ -16,6 +23,9 @@ test('Phase 8 scenario safeguards remain explicit in implementation', () => {
   assert.match(comparison, /removedDeclarations/);
   assert.match(actions, /safetyNotice/);
   assert.match(manifest, /Never claim an ingredient or lot is safe/);
+  assert.match(resolver, /resolver\.define\('recordQualityDecision'[\s\S]*recordQualityDecision\([\s\S]*await requireJiraAdmin\(context\.accountId\)/);
+  assert.doesNotMatch(manifest, /resetNutricraft|resetDemo|demo-reset/i);
+  assert.doesNotMatch(resolver, /resetNutricraft|resetDemo|demo-reset/i);
 });
 
 test('Phase 8 UI has loading, empty, error, and confirmation states', () => {

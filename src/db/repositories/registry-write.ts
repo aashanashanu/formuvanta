@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sql } from '@forge/sql';
 
-import type { AllergenInput, IngredientInput, SupplierInput, VersionInput } from '../../domain/registry-input';
+import type {
+  AllergenInput, FacilityInput, IngredientInput, ProductInput, ProductLabelInput,
+  ProductionLotInput, RecipeInput, ShipmentInput, SupplierInput, VersionInput,
+} from '../../domain/registry-input';
 import { assertAcyclicComponents } from '../../domain/component-validation';
 
 type Value = string | number | null;
@@ -39,13 +42,18 @@ async function begin(requestId: string, actor: string, kind: string, payload: un
   await sql.prepare(
     `INSERT INTO registry_operations (request_id, target_id, operation_type, actor_account_id, payload_hash, state)
      SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-       SELECT id FROM suppliers WHERE id = ? UNION ALL
-       SELECT id FROM ingredients WHERE id = ? UNION ALL
-       SELECT id FROM ingredient_versions WHERE id = ? UNION ALL
-       SELECT id FROM allergens WHERE id = ?
+       SELECT 1 FROM (
+         SELECT id FROM suppliers UNION ALL SELECT id FROM ingredients
+         UNION ALL SELECT id FROM ingredient_versions UNION ALL SELECT id FROM allergens
+         UNION ALL SELECT id FROM recipes UNION ALL SELECT id FROM recipe_ingredients
+         UNION ALL SELECT id FROM products UNION ALL SELECT id FROM product_recipes
+         UNION ALL SELECT id FROM product_labels UNION ALL SELECT id FROM label_allergens
+         UNION ALL SELECT id FROM facilities UNION ALL SELECT id FROM production_lots
+         UNION ALL SELECT id FROM lot_consumptions UNION ALL SELECT id FROM shipments
+         UNION ALL SELECT id FROM shipment_lots UNION ALL SELECT id FROM evidence_documents
+       ) existing_ids WHERE existing_ids.id = ?
      ) ON DUPLICATE KEY UPDATE request_id = request_id`,
-  ).bindParams(requestId, requestId, kind, actor, payloadHash, 'PENDING',
-    requestId, requestId, requestId, requestId).execute();
+  ).bindParams(requestId, requestId, kind, actor, payloadHash, 'PENDING', requestId).execute();
   const result = await sql.prepare<OperationRow>(
     'SELECT actor_account_id, operation_type, payload_hash, state FROM registry_operations WHERE request_id = ?',
   ).bindParams(requestId).execute();
@@ -173,5 +181,142 @@ export async function createVersion(input: VersionInput, actor: string): Promise
     }, 'id');
   }
   await finish(input.requestId, actor, 'CREATE_VERSION');
+  return { id: input.requestId };
+}
+
+export async function createRecipe(input: RecipeInput, actor: string): Promise<{ id: string }> {
+  for (const versionId of input.ingredientVersionIds) {
+    await requireExisting(
+      `SELECT id FROM ingredient_versions WHERE id = ? AND NOT EXISTS
+       (SELECT 1 FROM registry_operations o WHERE o.target_id = ingredient_versions.id AND o.state <> 'COMPLETE')`,
+      versionId, 'Ingredient version does not exist or is not published.',
+    );
+  }
+  if (await begin(input.requestId, actor, 'CREATE_RECIPE', input)) return { id: input.requestId };
+  await insertVerified('recipes', { id: input.requestId, name: input.name, status: 'ACTIVE' }, 'id');
+  for (const [index, versionId] of input.ingredientVersionIds.entries()) {
+    await insertVerified('recipe_ingredients', {
+      id: childId(input.requestId, 'recipe-ingredient', index),
+      recipe_id: input.requestId, ingredient_version_id: versionId,
+    }, 'id');
+  }
+  await finish(input.requestId, actor, 'CREATE_RECIPE');
+  return { id: input.requestId };
+}
+
+export async function createProduct(input: ProductInput, actor: string): Promise<{ id: string }> {
+  for (const recipeId of input.recipeIds) {
+    await requireExisting(
+      `SELECT id FROM recipes WHERE id = ? AND NOT EXISTS
+       (SELECT 1 FROM registry_operations o WHERE o.target_id = recipes.id AND o.state <> 'COMPLETE')`,
+      recipeId, 'Recipe does not exist or is not published.',
+    );
+  }
+  if (await begin(input.requestId, actor, 'CREATE_PRODUCT', input)) return { id: input.requestId };
+  await insertVerified('products', {
+    id: input.requestId, name: input.name, sku: input.sku, status: 'ACTIVE',
+  }, 'id');
+  for (const [index, recipeId] of input.recipeIds.entries()) {
+    await insertVerified('product_recipes', {
+      id: childId(input.requestId, 'product-recipe', index),
+      product_id: input.requestId, recipe_id: recipeId,
+    }, 'id');
+  }
+  await finish(input.requestId, actor, 'CREATE_PRODUCT');
+  return { id: input.requestId };
+}
+
+export async function createProductLabel(input: ProductLabelInput, actor: string): Promise<{ id: string }> {
+  await requireExisting(
+    `SELECT id FROM products WHERE id = ? AND NOT EXISTS
+     (SELECT 1 FROM registry_operations o WHERE o.target_id = products.id AND o.state <> 'COMPLETE')`,
+    input.productId, 'Product does not exist or is not published.',
+  );
+  for (const declaration of input.declarations) {
+    await requireExisting(
+      `SELECT id FROM allergens WHERE id = ? AND NOT EXISTS
+       (SELECT 1 FROM registry_operations o WHERE o.target_id = allergens.id AND o.state <> 'COMPLETE')`,
+      declaration.allergenId, 'Allergen does not exist or is not published.',
+    );
+  }
+  if (await begin(input.requestId, actor, 'CREATE_PRODUCT_LABEL', input)) return { id: input.requestId };
+  await insertVerified('product_labels', {
+    id: input.requestId, product_id: input.productId, version_number: input.versionNumber,
+    effective_date: input.effectiveDate, label_text: input.labelText,
+  }, 'id');
+  for (const [index, declaration] of input.declarations.entries()) {
+    await insertVerified('label_allergens', {
+      id: childId(input.requestId, 'label-declaration', index),
+      product_label_id: input.requestId, allergen_id: declaration.allergenId,
+      declaration_type: declaration.declarationType,
+    }, 'id');
+  }
+  await finish(input.requestId, actor, 'CREATE_PRODUCT_LABEL');
+  return { id: input.requestId };
+}
+
+export async function createFacility(input: FacilityInput, actor: string): Promise<{ id: string }> {
+  if (await begin(input.requestId, actor, 'CREATE_FACILITY', input)) return { id: input.requestId };
+  await insertVerified('facilities', {
+    id: input.requestId, name: input.name, reference: input.reference,
+  }, 'id');
+  await finish(input.requestId, actor, 'CREATE_FACILITY');
+  return { id: input.requestId };
+}
+
+export async function createProductionLot(input: ProductionLotInput, actor: string): Promise<{ id: string }> {
+  await requireExisting(
+    `SELECT id FROM facilities WHERE id = ? AND NOT EXISTS
+     (SELECT 1 FROM registry_operations o WHERE o.target_id = facilities.id AND o.state <> 'COMPLETE')`,
+    input.facilityId, 'Facility does not exist or is not published.',
+  );
+  await requireExisting(
+    `SELECT id FROM products WHERE id = ? AND NOT EXISTS
+     (SELECT 1 FROM registry_operations o WHERE o.target_id = products.id AND o.state <> 'COMPLETE')`,
+    input.productId, 'Product does not exist or is not published.',
+  );
+  for (const consumption of input.consumptions) {
+    await requireExisting(
+      `SELECT id FROM ingredient_versions WHERE id = ? AND NOT EXISTS
+       (SELECT 1 FROM registry_operations o WHERE o.target_id = ingredient_versions.id AND o.state <> 'COMPLETE')`,
+      consumption.ingredientVersionId, 'Consumed ingredient version does not exist or is not published.',
+    );
+  }
+  if (await begin(input.requestId, actor, 'CREATE_PRODUCTION_LOT', input)) return { id: input.requestId };
+  await insertVerified('production_lots', {
+    id: input.requestId, facility_id: input.facilityId, product_id: input.productId,
+    lot_code: input.lotCode, produced_on: input.producedOn, status: 'RECORDED',
+  }, 'id');
+  for (const [index, consumption] of input.consumptions.entries()) {
+    await insertVerified('lot_consumptions', {
+      id: childId(input.requestId, 'lot-consumption', index),
+      production_lot_id: input.requestId,
+      ingredient_version_id: consumption.ingredientVersionId,
+      supplier_lot_code: consumption.supplierLotCode,
+    }, 'id');
+  }
+  await finish(input.requestId, actor, 'CREATE_PRODUCTION_LOT');
+  return { id: input.requestId };
+}
+
+export async function createShipment(input: ShipmentInput, actor: string): Promise<{ id: string }> {
+  for (const productionLotId of input.productionLotIds) {
+    await requireExisting(
+      `SELECT id FROM production_lots WHERE id = ? AND NOT EXISTS
+       (SELECT 1 FROM registry_operations o WHERE o.target_id = production_lots.id AND o.state <> 'COMPLETE')`,
+      productionLotId, 'Production lot does not exist or is not published.',
+    );
+  }
+  if (await begin(input.requestId, actor, 'CREATE_SHIPMENT', input)) return { id: input.requestId };
+  await insertVerified('shipments', {
+    id: input.requestId, reference: input.reference, shipped_on: input.shippedOn, status: input.status,
+  }, 'id');
+  for (const [index, productionLotId] of input.productionLotIds.entries()) {
+    await insertVerified('shipment_lots', {
+      id: childId(input.requestId, 'shipment-lot', index),
+      shipment_id: input.requestId, production_lot_id: productionLotId,
+    }, 'id');
+  }
+  await finish(input.requestId, actor, 'CREATE_SHIPMENT');
   return { id: input.requestId };
 }

@@ -78,7 +78,7 @@ export async function getSpecification(versionId: string): Promise<Specification
     ).bindParams(versionId).execute(),
     sql.prepare<EvidenceRow>(
       `SELECT reference, evidence_status, source_text FROM evidence_documents
-       WHERE ingredient_version_id = ? ORDER BY reference, id LIMIT 501`,
+       WHERE ingredient_version_id = ? AND assessment_id IS NULL ORDER BY reference, id LIMIT 501`,
     ).bindParams(versionId).execute(),
   ]);
   if ([declarations.rows, components.rows, evidence.rows].some((rows) => rows.length > 500)) {

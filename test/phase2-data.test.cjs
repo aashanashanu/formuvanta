@@ -110,12 +110,18 @@ test('repeat seed preserves existing data and rejects conflicting records', asyn
       saved.set(values[0], values);
     },
   };
-  const rows = [{ table: 'suppliers', values: { id: 'id-1', name: "Synthetic 'name'" } }];
+  const rows = [
+    { table: 'suppliers', values: { id: 'id-1', name: "Synthetic 'name'" } },
+    { table: 'ingredient_versions', values: { id: 'version-1', ingredient_id: 'ingredient-1', version_number: 1 } },
+    { table: 'ingredient_versions', values: { id: 'version-2', ingredient_id: 'ingredient-1', version_number: 2 } },
+  ];
   await executeSeed(rows, database);
   await executeSeed(rows, database);
-  assert.equal(insertQueries.length, 1);
+  assert.equal(insertQueries.length, rows.length);
   assert.ok(insertQueries[0].includes('VALUES (?, ?)'));
   assert.ok(!insertQueries[0].includes(rows[0].values.name));
   await assert.rejects(executeSeed([{ table: 'suppliers', values: { id: 'id-1', name: 'changed' } }], database), /duplicate key/);
   assert.deepEqual(saved.get('id-1'), ['id-1', "Synthetic 'name'"]);
+  assert.deepEqual(saved.get('version-1'), ['version-1', 'ingredient-1', 1]);
+  assert.deepEqual(saved.get('version-2'), ['version-2', 'ingredient-1', 2]);
 });

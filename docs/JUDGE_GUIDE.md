@@ -13,7 +13,7 @@ All data is synthetic. FormuVanta is decision support only: it never certifies f
 ## Part 1 — Install
 
 1. Open the installation link from the submission and choose your Jira site.
-2. Accept the permissions: `read:permission:jira` (checks whether you are an admin) and `write:jira-work` (creates a review issue only after you confirm).
+2. Accept the permissions: `read:permission:jira` (checks whether you are an admin), `read:jira-work` (refreshes the linked Jira issue status), and `write:jira-work` (creates a review issue only after you confirm).
 3. Wait about one minute for the database migrations to finish.
 
 ## Part 2 — Load the demo data

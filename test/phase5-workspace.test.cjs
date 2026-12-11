@@ -13,6 +13,11 @@ test('Phase 5 workspace exposes simulator, scoped graph, and operational views',
   assert.match(workspace, /ReactFlow/);
   assert.match(workspace, /No assessment selected/);
   assert.match(workspace, /did not change production or label status/);
+  assert.match(workspace, /Manage Records/);
+  assert.match(workspace, /Each arrow is a persisted direct relationship/);
+  assert.match(workspace, /labelVersion/);
+  assert.match(fs.readFileSync('static/formuvanta/src/Management.tsx', 'utf8'), /Record lot and actual consumption/);
+  assert.match(fs.readFileSync('src/domain/impact-graph.ts', 'utf8'), /path\.edges\.slice\(0, terminalIndex \+ 1\)/);
 });
 
 test('Phase 5 backend exposes dashboard and operational resolvers', () => {
@@ -22,6 +27,10 @@ test('Phase 5 backend exposes dashboard and operational resolvers', () => {
   assert.match(resolver, /listProductsAndLabels/);
   assert.match(resolver, /listProductionAndShipments/);
   assert.match(resolver, /listAudit/);
+  assert.match(resolver, /getManagementCatalog/);
+  for (const action of ['createRecipe', 'createProduct', 'createProductLabel', 'createFacility', 'createProductionLot', 'createShipment']) {
+    assert.match(resolver, new RegExp(`resolver\\.define\\('${action}'.*requireJiraAdmin`, 's'));
+  }
   assert.match(repository, /SELECT COUNT\(\*\)/);
   assert.match(repository, /production_lots/);
   assert.match(repository, /shipment_lots/);
