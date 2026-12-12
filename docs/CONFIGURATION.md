@@ -16,9 +16,13 @@ Each action input needs a description for Forge manifest validation. The `app.ro
 
 Development version 4.1.0 is deployed and installed with the `write:jira-work` scope. The Investigator's profile action and the MCP-exposed profile tool were invoked using seeded data, and all six MCP tools were discovered in Rovo Studio. Other tools and live write authorization and confirmation remain to be verified. A successful build or manifest declaration alone does not establish live discovery or invocation.
 
+## Jira reviews
+
+After deploying this version, upgrade each installation to grant the new `read:jira-user` scope and wait for migration `v034_add_quality_claim_issue_type`. A Jira administrator searches for a Jira space (formerly called a project) and selects a non-subtask issue type in Quality Workflows; confirmed review issues are created in that space. Space and reviewer searches start automatically after three characters. Reviewer search uses Jira's assignable-user API and requires the caller's Jira permissions; Jira searches only its first 1,000 users. Jira may reject creation if the selected issue type requires fields FormuVanta does not supply. Existing project-only settings and pending creation claims retain the previous `Task` issue type until reconfigured.
+
 ## Synthetic demo data
 
-Any Jira administrator can load the synthetic NutriCraft dataset from the FormuVanta page with **Load synthetic demo data**; no environment variable or installation-ID configuration is needed. The server requires the Jira `ADMINISTER` permission (checked with `read:permission:jira`) and explicit confirmation. The operation is refused when any supplier, ingredient, or product exists that is not part of the synthetic dataset, so it cannot be mixed into real records. Repeating it preserves matching rows and reports conflicting records rather than overwriting them. All demo records are synthetic and use `NC-DEMO-*` references.
+Any Jira administrator can load the synthetic NutriCraft dataset from the FormuVanta page with **Load synthetic demo data**; no environment variable or installation-ID configuration is needed. The server requires the Jira `ADMINISTER` permission (checked with `read:permission:jira`) and explicit confirmation. The operation is refused when any supplier, ingredient, or product exists that is not part of the synthetic dataset, so it cannot be mixed into real records. On reseeding, original numbered supplier, recipe, product, and facility names are replaced only when both the demo ID and the original name match exactly. Other conflicting records are reported rather than overwritten. All demo records and organization names are fictional and use `NC-DEMO-*` references.
 
 The button reports that the job was queued, not that it completed. Reload and wait for the Overview to show 30 ingredients and 8 suppliers, or check `npx forge logs --environment <environment>` for `NutriCraft demo seed completed`.
 

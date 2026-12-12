@@ -9,6 +9,21 @@ export interface SeedDatabase {
   insert(query: string, values: Value[]): Promise<void>;
 }
 
+export async function renameLegacySeedRows(
+  updates: { table: 'suppliers' | 'recipes' | 'products' | 'facilities'; id: string; oldName: string; newName: string }[],
+  update: (query: string, values: string[]) => Promise<void>,
+): Promise<void> {
+  for (const row of updates) {
+    if (!['suppliers', 'recipes', 'products', 'facilities'].includes(row.table)) {
+      throw new Error('Invalid seed rename table.');
+    }
+    await update(
+      `UPDATE ${row.table} SET name = ? WHERE id = ? AND CAST(name AS BINARY) = CAST(? AS BINARY)`,
+      [row.newName, row.id, row.oldName],
+    );
+  }
+}
+
 export async function executeSeed(rows: SeedRow[], database: SeedDatabase): Promise<void> {
   for (const row of rows) {
     const entries = Object.entries(row.values);

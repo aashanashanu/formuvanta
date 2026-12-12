@@ -2,7 +2,7 @@
 
 ## Current phase
 
-Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardening is locally verified; prior Rovo/MCP read discovery is verified, while broader live workflow validation remains. Phase 9 is in progress; prior releases are deployed to development and production, but the current uncommitted Phase 6–7 changes are not deployed.
+Repository implementation through the production distribution phase is under way. Phases 0–8 are locally implemented and Phase 7 action and shipment-scope hardening is locally verified. Phase 9 remains externally blocked by the need for a separate eligible Jira site.
 
 ## Phase 0 — Repository and platform audit
 
@@ -57,6 +57,10 @@ Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardenin
 
 **Re-verified 2026-12-10:** The seven Phase 2 data/registry tests pass. Repeat seeding now explicitly asserts that both historical ingredient versions remain present and unchanged. The resolver and manifest expose no destructive reset operation.
 
+**Demo naming follow-up:** Fictional suppliers, recipes, products, and facilities now have descriptive names. A confirmed reseed updates only exact original placeholder names at their deterministic demo IDs, preserving edited names and existing relationships; other conflicts are still reported. Deployed development v5.3.0 and production v3.2.0; production reseeding completed and the new product names were verified in Jira. Development reseeding was refused because non-demo suppliers and ingredients exist. No records were deleted. The build, Forge deploy lint, and all 48 tests pass.
+
+**Development migration retry:** The deployment-triggered migration enqueue returned HTTP 400. Retrying schema setup from the registry completed successfully with no pending migrations.
+
 **Constraints:** Only registry reads and the authorized synthetic seed are implemented as data access paths; domain mutation services and further repositories belong to subsequent feature phases. Forge SQL does not support foreign keys or transactions, so future services must validate relationships and authorize writes.
 
 **Reset policy:** The app exposes no destructive demo-reset operation. This intentionally avoids deleting specification history, assessments, Jira links, or audit events; therefore there is no production reset path to invoke. The seed remains explicit, admin-authorized, repeat-safe, and refuses non-demo supplier, ingredient, or product records.
@@ -109,10 +113,19 @@ Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardenin
 - [x] Persist each multi-row record and its relationships as one retryable, audited operation; keep incomplete writes hidden and validate every referenced record.
 - [x] Render persisted typed impact-path edges rather than implying direct relationships to downstream findings; expose path details and direct/indirect context.
 - [x] Display every historical product-label version independently and preserve loading, empty, error, and retry states.
+- [x] Fix Impact Explorer grid placement and compact-iframe layout; standardize app controls, focus states, form widths, and responsive audit rows.
 
 **Checks:** `npm test` passes all 43 tests. `npm run typecheck`, `npm run build`, `npm run lint`, `npm run build:forge`, and `git diff --check` pass. Forge lint reports no issues; Oxlint retains two existing React effect warnings in `ImpactWorkspace.tsx`, and the frontend build reports the existing `react-compiler-runtime` directive warning. The test suite verifies atomic/idempotent management writes, server-input validation, historical label-version display, path-based graph edges, and persisted assessment reload.
 
-**Validation note:** No live Jira-site walkthrough was run because an authenticated Atlassian admin site is not available in this session. The end-to-end Forge packaging and mocked repository/domain regressions pass; installed-site smoke testing remains for the external installation phase.
+**CSS follow-up:** The opened Jira screen showed the Impact Explorer explanation occupying the graph's first grid cell, leaving the graph in the narrow details column. The explanation now spans the layout, and the graph/details stack at the embedded iframe's compact width. The frontend build and lint pass, and all 45 tests pass; lint and build retain the previously noted warnings. The fix is deployed to development v5.2.0 and production v3.1.0.
+
+**UI presentation refresh:** The app shell, overview, workspace navigation, and shared cards and controls have a refreshed visual treatment, with a compact layout for Jira iframes. A local browser preview with mocked Forge responses verified workspace navigation and layouts at 320, 480, 663, and 1200 pixels; a live Jira walkthrough is still required. Development v6.1.0 deployed successfully and Forge reports the development Jira installation up to date; production is unchanged. Before deployment, `npm run build` and all 49 tests passed, and deployment's Forge lint reported no issues. The build retains the existing compiler directive warning.
+
+**Impact workspace follow-up:** The overview now offers guided links to simulation, exploration, and review. Jira review coordination presents the configured project, selected finding, and listed tasks alongside guided setup, review creation, and human decisions. Existing confirmation, retry, and safety boundaries remain. Frontend build and lint and eight focused workspace/quality tests pass, with the existing lint and build warnings. Local browser checks with mocked Forge responses covered navigation, review confirmation cancellation, creation, Jira status refresh, decisions, and 320–1200px layouts. Development v6.2.0 deployed successfully; Forge reports the development Jira installation up to date. Production is unchanged, and a live Jira walkthrough remains pending.
+
+**Unresolved names follow-up:** New and reloaded assessments display ingredient and recipe names in unresolved details when available, while preserving the original stored details and evidence references. The build, all 49 tests, and deployment lint pass on Node.js 24.24.0. Development v6.5.0 and production v4.1.0 are deployed; Forge reports both Jira installations up to date. Live verification of the display in Jira remains pending.
+
+**Validation note:** After both deployments, the opened Jira page loaded the new stylesheet and an existing assessment with 16 graph nodes. At an iframe width of 663px, the graph and finding details each occupy 581px and stack vertically. The page did not identify which of the two installed environments it was serving; a separate eligible site remains necessary for external-install testing.
 
 ## Phase 6 — Jira quality workflow
 
@@ -132,6 +145,16 @@ Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardenin
 **Checks:** `npm test` passes all 44 tests, including concurrent same-key creation (one Jira POST), Jira-create-then-SQL-link-failure recovery without a second POST, Jira status refresh/cache update, changed-payload/idempotency-key rejection, and retry completion of status/audit writes. `npm run typecheck`, `npm run build:frontend`, and `npm run build:forge` pass under Node.js 24.24.0. Frontend lint reports the two pre-existing React effect warnings; `forge lint --non-interactive` requires approval for the major version upgrade caused by adding `read:jira-work` and exits with `MAJOR_VERSION_RULE`. The Forge package build succeeds. Existing React compiler directive build warning remains.
 
 **External validation:** The new SQL claim migration and Jira read scope require deployment/installation upgrade before use on an existing site. No live Jira request or deployment was performed in this phase; an authenticated Jira administrator site was unavailable for this session. Jira's JQL search is eventually consistent, so retries first reconcile by the persisted request marker and only proceed after the claim expires; live-site behavior and Atlassian permission propagation remain to be smoke-tested.
+
+**Jira review usability follow-up:** Project and reviewer searches now use Jira names, project setup selects an available non-subtask issue type, and Impact Explorer links directly to the review form. Confirmation and admin authorization remain mandatory. Issue type and project are retained on creation claims for safe retries; old project-only settings and claims retain the previous Task behavior. Focused quality/workspace tests, frontend/backend build, frontend lint, and Forge lint with the major-version rule acknowledged pass. The frontend retains its two existing effect warnings and the build's existing compiler directive warning. Development v6.0.0 was deployed, its Jira installation upgraded with `read:jira-user`, and Forge logs confirm migration `v034_add_quality_claim_issue_type` applied. Production remains unchanged. Live workflow validation is incomplete: the Jira app iframe did not load during two browser attempts. Jira may reject issue types with additional required fields.
+
+**Jira search follow-up:** Space/project and assignee selectors now search automatically after three characters, with keyboard selection and protection against stale results. Jira's project API selects the space, and the saved project key remains the destination for issue creation. Frontend/backend build, frontend lint, six focused tests, and whitespace checks pass; the existing build and lint warnings remain. Local browser checks with mocked Forge responses covered the search threshold, stale results, selection, confirmation, issue creation, navigation, and a 320px layout. Development v6.3.0 is deployed and the Jira installation reports up to date; live workflow verification remains pending.
+
+**Jira task links:** Existing issue keys in Tasks and decisions now link to the current Jira site and open via the Forge router; pending issues remain unlinked. Frontend/backend build, frontend lint, six focused tests, and whitespace checks pass with existing warnings. Mocked browser checks verified the URL, new-tab navigation request, pending state, and navigation-error display. Development v6.3.0 is deployed and its Jira installation reports up to date; live Jira verification remains pending. Production is unchanged.
+
+**Jira setup layout follow-up:** Project search now occupies its own row, and search results are positioned relative to the input instead of a fixed offset. Frontend/backend build, frontend lint, all 49 tests, and whitespace checks pass with existing warnings. Mocked browser checks at 320, 480, 663, and 1200 pixels verified the result position and absence of horizontal overflow; keyboard selection and confirmed project save were also checked. Development v6.4.0 and production v4.0.0 are deployed; both Jira installations report up to date. The approved production upgrade added `read:jira-user`. Production migration completion and live Jira workflow verification remain pending; no upgrade migration logs were available immediately after installation.
+
+**Jira reconciliation fix:** A production Jira project search initially returned key `FOR`, a reserved JQL word: a read-only Jira search returned HTTP 400 unquoted and HTTP 200 quoted. The reconciliation query now quotes project keys; focused quality tests cover a reserved-key creation and retry without a duplicate Jira POST. Four quality tests, backend type-check, frontend build, Forge build and lint, and `git diff --check` pass. Production v4.2.0 is deployed and its installation is up to date. With confirmation, the pending Sunflower Oil review was retried and linked to `FORMU-1`; Jira reports the project currently uses key `FORMU`, with `FOR` resolving to the same project. Two Dark Chocolate reviews remain pending and were not retried.
 
 ## Phase 7 — Rovo Investigator and Forge MCP
 
@@ -174,17 +197,25 @@ Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardenin
 
 **Status:** In progress
 
+- [x] Improve Jira creation confirmation and scope quality tasks to the opened assessment. Add administrator-confirmed removal of provably unsuccessful pending requests, preserving an audit tombstone and blocking retries; uncertain and older unproven requests remain for reconciliation.
+- [x] Deploy development v6.6.0 and production v4.3.0 and apply migration `v035_add_quality_claim_removal_safety` to both installations. Verify the production confirmation dialog and assessment-scoped task lists without creating an issue.
+- [ ] Verify pending removal and uncertain-request recovery on an installed Jira site with suitable test requests.
+
+**Jira review follow-up checks:** 19 targeted migration, dashboard, workspace, and quality tests pass under Node.js 24.24.0; `npm run build`, `npm run lint`, `npm run build:forge`, and `git diff --check` pass. The existing two frontend effect warnings and the build's module-directive warning remain. A local browser with a mocked Forge bridge verified Escape dismissal and compact-width layout. Both installations report up to date; Forge logs confirm v035 applied after the administrator schema retry. In production, the Cocoa Powder and Sunflower Oil assessments showed their respective issues separately, and the confirmation dialog opened and was cancelled. No issue was created or pending task removed during this check.
+
 - [x] Replace the installation-ID-gated seed with an admin-only, explicitly confirmed seed that is refused when non-demo suppliers, ingredients, or products exist (`assertNoNonDemoData`, unit-tested). No automatic demo reset, to preserve audit/history.
 - [x] Deploy to production (app version 2.0.0) and development (4.1.0).
 - [x] Deploy current entity-label and registry usability changes to development (app version 4.2.0); Forge reports success and the Jira installation is up to date.
 - [x] Deploy current entity-label and registry usability changes to production (app version 2.2.0); Forge reports success and the Jira installation is up to date.
 - [x] Install production on the dev Jira site (installation `c207d8d8-f74b-4bdf-866c-9db970cf4eea`), run the seed there, and confirm 30 ingredients, 8 suppliers, and 5 open changes. Migrations ran on first install.
-- [x] Write judge setup steps in README.
+- [x] Write installation setup steps in README.
 - [x] Confirm sharing is enabled for anyone in the developer console.
 - [x] Record the current production installation link as a session artifact; do not commit its signed URL to source.
 - [x] Deploy app v5.0.0 to development, upgrade the Jira installation with `read:jira-work`, and confirm migration `v033_create_quality_issue_creation_claims` completed in Forge logs.
 - [x] Deploy app v5.1.0 to development and live-check the overview, product/label registry, and production/shipment panels. Fixed Forge SQL's unsupported subqueries in `JOIN ... ON`; all three panels now load data.
 - [x] Deploy the current code to production and upgrade that installation to app v3.0.0 with `read:jira-work`; its v033 migration completed.
+- [x] Deploy the Impact Explorer and responsive styling fix to development v5.2.0 and production v3.1.0; Forge reports both installations up to date.
+- [x] Deploy realistic demo names to development v5.3.0 and production v3.2.0; production reseeding completed, while development reseeding was refused due to existing non-demo records.
 - [x] Run and inspect a persistent Dark Chocolate v1-to-v2 assessment in development; create Jira review issue `TD-1` in the Tally Dev (`TD`) project and refresh its status from Jira.
 - [x] Find FormuVanta Investigator in Rovo and successfully retrieve a Dark Chocolate profile through its read action.
 - [ ] Install through the link on a separate eligible Jira site and verify seed, simulation, Jira review issue, Rovo Investigator, and all MCP tools there.
@@ -193,4 +224,5 @@ Phases 0–8 are locally implemented. Phase 7 action and shipment-scope hardenin
 **Checks:** 45 tests pass under Node.js 24.24.0; frontend/backend type checks, `npm run build`, and `npm run build:forge` pass. Development v5.1.0 and production v3.0.0 installations are up to date, and both v033 migrations completed. The live overview, product/label, production/shipment, simulation, Jira issue creation, Jira status refresh, and Rovo profile action were exercised. Frontend lint reports two existing React effect warnings, and the build reports a module-directive warning from `react-compiler-runtime`. The Forge account currently lists only development and production installations on `one-atlas-xrwv.atlassian.net`; a separate eligible Jira test site is not available, so separate-site and all-MCP-tool validation remain blocked.
 
 ## Remaining phases
-Phases 6–8 are locally implemented and verified. Phase 9 is in progress: development and production are deployed and upgraded, confirmed write workflows and one Rovo action passed on development, and sharing is enabled. A separate eligible site is still needed for external installation and full Rovo/MCP validation; the project changes are not yet committed. Phase 10 remains pending. See [IMPLEMENTATION_CHECKLIST.md](./IMPLEMENTATION_CHECKLIST.md) and [plan.md](../plan.md) for phase scope and acceptance goals.
+
+Phase 9 requires a separate eligible Jira site for external installation and complete MCP/live-workflow verification. Development and production are deployed and sharing is enabled, but the project changes remain uncommitted. See [IMPLEMENTATION_CHECKLIST.md](./IMPLEMENTATION_CHECKLIST.md) and [plan.md](../plan.md) for remaining scope.

@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { DOMAIN_SCHEMA } = require('../src/db/migrations/002-domain-schema.ts');
-const { nutricraftSeed } = require('../src/db/seed/nutricraft.ts');
-const { executeSeed } = require('../src/db/seed/execute.ts');
+const { legacyNutricraftNames, nutricraftSeed } = require('../src/db/seed/nutricraft.ts');
+const { executeSeed, renameLegacySeedRows } = require('../src/db/seed/execute.ts');
 const { assertNoNonDemoData, demoSeedIdsByTable, hasJiraAdminPermission } = require('../src/db/seed/policy.ts');
 
 const byTable = (rows, table) => rows.filter((row) => row.table === table).map((row) => row.values);
@@ -33,6 +33,70 @@ test('seed is deterministic and preserves the suggested dataset sizes', () => {
   for (const row of rows) {
     assert.match(row.values.id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
   }
+});
+
+test('demo names replace numbered placeholders without changing the seeded identities', () => {
+  const rows = nutricraftSeed();
+  for (const update of legacyNutricraftNames()) {
+    const row = byTable(rows, update.table).find((candidate) => candidate.id === update.id);
+    assert.ok(row, `${update.table}: ${update.id}`);
+    assert.equal(row.name, update.newName);
+    assert.doesNotMatch(row.name, /^NutriCraft Demo (Supplier|Recipe|Product|Facility) \d+$/);
+  }
+});
+
+test('legacy renames are exact, parameterized, retryable, and preserve edited names', async () => {
+  const updates = legacyNutricraftNames();
+  const saved = new Map(updates.map((row) => [`${row.table}:${row.id}`, row.oldName]));
+  const edited = updates[0];
+  const differentId = 'another-id';
+  saved.set(`${edited.table}:${edited.id}`, edited.oldName.toLowerCase());
+  saved.set(`${edited.table}:${differentId}`, edited.oldName);
+  const update = async (query, values) => {
+    assert.match(query, /^UPDATE (suppliers|recipes|products|facilities) SET name = \? WHERE id = \? AND CAST\(name AS BINARY\) = CAST\(\? AS BINARY\)$/);
+    const table = query.match(/^UPDATE (\w+)/)[1];
+    const [newName, id, oldName] = values;
+    const key = `${table}:${id}`;
+    if (saved.get(key) === oldName) saved.set(key, newName);
+  };
+  await renameLegacySeedRows(updates, update);
+  await renameLegacySeedRows(updates, update);
+  assert.equal(saved.get(`${edited.table}:${edited.id}`), edited.oldName.toLowerCase());
+  assert.equal(saved.get(`${edited.table}:${differentId}`), edited.oldName);
+  for (const row of updates.slice(1)) assert.equal(saved.get(`${row.table}:${row.id}`), row.newName);
+  await assert.rejects(renameLegacySeedRows([updates[0]], async () => {
+    throw new Error('database unavailable');
+  }), /database unavailable/);
+});
+
+test('a previously seeded dataset can be renamed and seeded again without changing other data', async () => {
+  const rows = nutricraftSeed();
+  const updates = legacyNutricraftNames();
+  const oldNames = new Map(updates.map((row) => [`${row.table}:${row.id}`, row.oldName]));
+  const saved = new Map(rows.map(({ table, values }) => {
+    const key = `${table}:${values.id}`;
+    return [key, { ...values, ...(oldNames.has(key) ? { name: oldNames.get(key) } : {}) }];
+  }));
+  const rename = async (query, [newName, id, oldName]) => {
+    const table = query.match(/^UPDATE (\w+)/)[1];
+    const row = saved.get(`${table}:${id}`);
+    if (row?.name === oldName) row.name = newName;
+  };
+  const database = {
+    async exists(query, values) {
+      const table = query.match(/^SELECT id FROM (\w+)/)[1];
+      const row = saved.get(`${table}:${values[0]}`);
+      return row !== undefined && JSON.stringify(Object.values(row).filter((value) => value !== null)) === JSON.stringify(values);
+    },
+    async insert() {
+      throw new Error('unexpected insert');
+    },
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await renameLegacySeedRows(updates, rename);
+    await executeSeed(rows, database);
+  }
+  for (const { table, values } of rows) assert.deepEqual(saved.get(`${table}:${values.id}`), values);
 });
 
 test('synthetic chocolate change traces through nested ingredients, products, lots and shipments', () => {

@@ -63,7 +63,7 @@ export async function getDashboard(): Promise<DashboardData> {
     count('SELECT COUNT(*) AS count FROM ingredients'),
     count("SELECT COUNT(*) AS count FROM suppliers WHERE status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM registry_operations o WHERE o.target_id = suppliers.id AND o.state <> 'COMPLETE')"),
     count("SELECT COUNT(*) AS count FROM change_events WHERE status <> 'COMPLETE'"),
-    count("SELECT COUNT(*) AS count FROM quality_tasks WHERE status <> 'COMPLETE'"),
+    count("SELECT COUNT(*) AS count FROM quality_tasks WHERE status <> 'COMPLETE' AND (NOT EXISTS (SELECT 1 FROM quality_issue_creation_claims c WHERE c.quality_task_id = quality_tasks.id AND c.state = 'REMOVED') OR EXISTS (SELECT 1 FROM approvals a WHERE a.quality_task_id = quality_tasks.id))"),
     count("SELECT COUNT(*) AS count FROM impact_findings WHERE severity IN ('HIGH','CRITICAL')"),
   ]);
   const productCount = await count(

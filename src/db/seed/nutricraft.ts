@@ -15,6 +15,43 @@ function versionId(ingredient: number, version: number): string {
   return id('version', ingredient * 10 + version);
 }
 
+const supplierNames = [
+  'Cedar Vale Food Ingredients', 'Northfield Grain Co.', 'Golden Meadow Dairy',
+  'Willow Creek Ingredients', 'Silver Grove Foods', 'Harvest Ridge Supply',
+  'Orchard Lane Ingredients', 'Clearwater Food Oils',
+];
+const recipeNames = [
+  'Chocolate Blend Bar', 'Dark Chocolate Bites', 'Rice Flour Crisps',
+  'Cane Sugar Syrup', 'Sunflower Oil Dressing', 'Cocoa Brownie',
+  'Vanilla Custard', 'Almond Meal Cookies', 'Coconut Macaroons',
+  'Honey Bites', 'Cinnamon Spice Blend', 'Raisin Fruit Bites',
+  'Pumpkin Seed Crunch', 'Quinoa Crisps', 'Corn Tortilla',
+];
+const productNames = [
+  'Chocolate Blend Snack Bar', 'Dark Chocolate Bites', 'Rice Flour Crisps',
+  'Cane Sugar Syrup', 'Sunflower Oil Dressing', 'Cocoa Brownie Bites',
+  'Vanilla Custard Cups', 'Almond Meal Cookies', 'Coconut Macaroons',
+  'Honey Bites', 'Cinnamon Spice Blend', 'Raisin Fruit Bites',
+  'Pumpkin Seed Crunch', 'Quinoa Crisps', 'Corn Tortillas',
+  'Chocolate Blend Mini Bars', 'Dark Chocolate Sharing Bites', 'Rice Flour Snack Crisps',
+  'Cane Sugar Syrup Bottle', 'Sunflower Oil Dressing Sachets',
+];
+const facilityNames = [
+  'NutriCraft Cedar Falls Plant', 'NutriCraft Meadowbrook Kitchen', 'NutriCraft Riverbend Facility',
+];
+
+export function legacyNutricraftNames(): { table: 'suppliers' | 'recipes' | 'products' | 'facilities'; id: string; oldName: string; newName: string }[] {
+  const groups = [
+    { table: 'suppliers' as const, kind: 'supplier', label: 'Supplier', names: supplierNames },
+    { table: 'recipes' as const, kind: 'recipe', label: 'Recipe', names: recipeNames },
+    { table: 'products' as const, kind: 'product', label: 'Product', names: productNames },
+    { table: 'facilities' as const, kind: 'facility', label: 'Facility', names: facilityNames },
+  ];
+  return groups.flatMap(({ table, kind, label, names }) => names.map((newName, i) => ({
+    table, id: id(kind, i), oldName: `NutriCraft Demo ${label} ${i + 1}`, newName,
+  })));
+}
+
 export function nutricraftSeed(): SeedRow[] {
   const rows: SeedRow[] = [];
   const add = (table: string, values: Record<string, Value>) => rows.push({ table, values });
@@ -28,9 +65,9 @@ export function nutricraftSeed(): SeedRow[] {
   ];
   const allergens = ['SOY', 'PEANUT', 'MILK', 'WHEAT', 'EGG', 'TREE_NUT', 'SESAME', 'FISH', 'SHELLFISH'];
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < supplierNames.length; i++) {
     add('suppliers', {
-      id: id('supplier', i), name: `NutriCraft Demo Supplier ${i + 1}`,
+      id: id('supplier', i), name: supplierNames[i],
       reference: `NC-DEMO-SUP-${i + 1}`, status: 'ACTIVE',
     });
   }
@@ -78,17 +115,17 @@ export function nutricraftSeed(): SeedRow[] {
       component_ingredient_id: id('ingredient', 0), component_version_id: versionId(0, version),
     });
   }
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < recipeNames.length; i++) {
     const ingredient = i === 0 ? 4 : i === 1 ? 0 : i + 3;
-    add('recipes', { id: id('recipe', i), name: `NutriCraft Demo Recipe ${i + 1}`, status: 'ACTIVE' });
+    add('recipes', { id: id('recipe', i), name: recipeNames[i], status: 'ACTIVE' });
     add('recipe_ingredients', {
       id: id('recipe-ingredient', i), recipe_id: id('recipe', i),
       ingredient_version_id: versionId(ingredient, 1),
     });
   }
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < productNames.length; i++) {
     add('products', {
-      id: id('product', i), name: `NutriCraft Demo Product ${i + 1}`,
+      id: id('product', i), name: productNames[i],
       sku: `NC-DEMO-SKU-${i + 1}`, status: 'ACTIVE',
     });
     add('product_recipes', {
@@ -105,9 +142,9 @@ export function nutricraftSeed(): SeedRow[] {
       });
     }
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < facilityNames.length; i++) {
     add('facilities', {
-      id: id('facility', i), name: `NutriCraft Demo Facility ${i + 1}`, reference: `NC-DEMO-FAC-${i + 1}`,
+      id: id('facility', i), name: facilityNames[i], reference: `NC-DEMO-FAC-${i + 1}`,
     });
   }
   for (let i = 0; i < 30; i++) {

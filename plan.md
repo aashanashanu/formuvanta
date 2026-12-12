@@ -2,7 +2,7 @@
 
 ## Problem and approach
 
-Build FormuVanta as an installable Atlassian Forge application that turns supplier specification changes into deterministic, evidence-backed impact assessments and authorized quality reviews. The repository currently contains the requirements document, README, and license, but no application implementation.
+Complete FormuVanta as an installable Atlassian Forge application that turns supplier specification changes into deterministic, evidence-backed impact assessments and authorized quality reviews. The Forge application is implemented; see [IMPLEMENTATION_STATUS.md](./docs/IMPLEMENTATION_STATUS.md) for verified progress and remaining external-installation work. This roadmap includes the remaining functional and delivery gaps before the requirements can be considered complete.
 
 The workflow diagram establishes the product's critical path: register a proposed ingredient version, compare specifications, detect a meaningful change, compute downstream effects, present evidence and impact paths, coordinate review through Rovo and Jira, then preserve decisions in the audit history. The architecture and entity diagrams constrain the implementation to Forge Custom UI, Forge Functions, Forge SQL, Jira, Rovo actions, and Forge `rovo:mcp`; no external backend or database.
 
@@ -22,8 +22,9 @@ Work phase by phase, verify each phase's acceptance criteria, update implementat
 
 3. **Phase 2 — Data model and synthetic seed**
    - Implement the normalized domain schema, indexes, supported migrations, repositories, and parameterized access.
-   - Add deterministic, repeatable synthetic NutriCraft data and a development/test-only reset.
-   - Verify fresh-install initialization, repeatable seeding, and preserved version history.
+   - Add deterministic, repeatable synthetic NutriCraft data.
+   - Separate non-destructive first-time seeding on an empty installation from destructive reset; restrict reset to explicitly identified development/test environments.
+   - Verify fresh-install initialization, repeatable seeding, production reset refusal, and preserved version history.
 
 4. **Phase 3 — Supplier, ingredient, and specification management**
    - Build supplier and ingredient registries, immutable specification versions, allergen declarations, evidence references, and version comparison.
@@ -32,36 +33,40 @@ Work phase by phase, verify each phase's acceptance criteria, update implementat
 
 5. **Phase 4 — Deterministic impact engine**
    - Implement validated change events, cycle-safe nested ingredient traversal, recipe/product/label impact, severity, evidence-backed findings, and immutable assessment snapshots.
+   - Deterministically derive expected allergens from formulation evidence and compare them with each product-label version; record mismatches as review findings without changing declarations.
+   - Persist and retrieve the complete assessment evidence references and relationship paths needed to reproduce historical reports.
    - Trace production lots using the actual ingredient versions consumed, then identify shipments containing affected lots.
-   - Verify determinism, the soy-in-chocolate scenario, unrelated-item exclusion, and surfaced unknown data.
+   - Verify determinism, label agreement and mismatch cases, the soy-in-chocolate scenario, unrelated-item exclusion, persisted report fidelity, and surfaced unknown data.
 
 6. **Phase 5 — Frontend and impact explorer**
    - Build dashboard, registries, change simulator, products/labels, production/shipments, quality workflows, and evidence/audit views.
-   - Implement an assessment-scoped React Flow graph with search, filters, impact paths, evidence detail, and direct/indirect distinctions.
-   - Verify the complete primary workflow and polished loading, empty, and error states.
+   - Add authorized, validated management workflows for products, recipes, product-label versions/declarations, facilities, production lots/consumptions, shipments, and shipment-lot links; preserve historical records and prohibit automatic label or lot disposition changes.
+   - Implement an assessment-scoped React Flow graph with persisted real dependency paths and typed relationships, search, filters, evidence detail, and direct/indirect distinctions. Do not imply direct relationships where only an indirect path exists.
+   - Verify the complete primary workflow, graph fidelity after reloading an assessment, and polished loading, empty, and error states.
 
 7. **Phase 6 — Jira quality workflow**
    - Create review issues from findings through Forge backend APIs; persist issue links and statuses.
+   - Refresh and display Jira issue status from Jira rather than treating the creation-time status as current.
    - Add idempotency, authorization, explicit confirmation, reviewer assignment, decision recording, and audit events.
-   - Verify retries do not duplicate issues and unauthorized or unconfirmed writes are rejected.
+   - Make issue creation recoverable across partial failures between Jira and Forge SQL; reconcile retries so one idempotency key cannot create duplicate Jira issues.
+   - Verify status refresh, retry/reconciliation behavior, and rejection of unauthorized or unconfirmed writes.
 
 8. **Phase 7 — Rovo Investigator and Forge MCP**
    - Implement the six specified Rovo actions, agent instructions/starters, and structured Forge `rovo:mcp` tools using real application data.
+   - Ensure lot-impact responses include only shipments linked to the selected assessment's impacted lots.
    - Keep impact calculations in deterministic domain services; require confirmation and authorization for writes.
-   - Verify action/tool discovery and invocation, evidence-grounded explanations, and safe handling of unknown data.
+   - Verify discovery and live invocation of all six tools, including confirmed writes and rejected unauthorized/unconfirmed writes, evidence-grounded explanations, shipment filtering, and safe handling of unknown data.
 
 9. **Phase 8 — Hardening and scenario testing**
    - Exercise all required scenarios, including declaration removal, missing data, duplicate simulations, historical lots, shipments, cycles, duplicate Jira tasks, and unauthorized approvals.
+   - Add focused regressions for expected-versus-declared label mismatches, evidence/path retention after assessment reload, unrelated shipment exclusion, Jira status refresh, and issue-creation recovery after partial failure.
+   - Verify management writes validate permissions and references, and that demo reset is unavailable outside development/test.
    - Run relevant unit/integration/scenario suites, fresh-install checks, lint, type checks, and builds; resolve failures and improve diagnostic logs.
 
 10. **Phase 9 — Production distribution and external installation**
-    - Finalize Forge permissions and production configuration, deploy, enable external sharing, and produce judge installation instructions.
-    - Test the distribution link on a separate eligible Atlassian site/admin and verify the app, seed data, Jira, and Rovo/MCP workflows there.
-
-11. **Phase 10 — Submission and presentation**
-    - Complete README and judge setup/configuration documentation, submission materials, screenshots, and architecture diagram.
-    - Record and publish a public demonstration under five minutes showing the full primary scenario and Atlassian integrations.
-    - Verify all required submission fields and deliverables are complete.
+    - Finalize Forge permissions and production configuration, deploy, enable external sharing, and produce installation documentation.
+    - Test the distribution link on a separate eligible Atlassian site/admin and verify first-time synthetic seeding, the primary scenario, label findings, evidence and graph reload, Jira issue/status/decision workflows, Rovo, and all MCP tools there.
+    - Confirm external installations cannot invoke the development/test reset operation.
 
 ## Important constraints and risks
 

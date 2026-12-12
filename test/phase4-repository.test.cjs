@@ -29,13 +29,18 @@ test('assessment persists projected label findings, source evidence, and typed p
   const declaredLabelId = id(17);
   const lotId = id(8);
   const shipmentId = id(9);
+  const otherIngredientId = id(20);
+  const otherVersionId = id(21);
+  const evidenceReference = id(22);
   const versions = [
     { id: previousVersionId, ingredient_id: ingredientId, version_number: 1, effective_date: '2026-01-01', formulation_text: 'Old', verification_status: 'DECLARED' },
     { id: proposedVersionId, ingredient_id: ingredientId, version_number: 2, effective_date: '2026-02-01', formulation_text: 'New', verification_status: 'DECLARED' },
+    { id: otherVersionId, ingredient_id: otherIngredientId, version_number: 1, effective_date: '2026-01-01', formulation_text: 'Other', verification_status: 'UNVERIFIED' },
   ];
   const sourceEvidence = [
     { id: id(10), ingredient_version_id: previousVersionId, assessment_id: null, reference: 'SPEC-V1', evidence_status: 'DECLARED', source_text: 'Previous specification' },
     { id: id(11), ingredient_version_id: proposedVersionId, assessment_id: null, reference: 'SPEC-V2', evidence_status: 'DECLARED', source_text: 'Proposed specification' },
+    { id: id(23), ingredient_version_id: otherVersionId, assessment_id: null, reference: evidenceReference, evidence_status: 'UNKNOWN', source_text: 'Other evidence' },
   ];
   const initial = {
     ingredient_versions: versions,
@@ -48,8 +53,12 @@ test('assessment persists projected label findings, source evidence, and typed p
       declaration_type: 'CONTAINS', evidence_status: 'DECLARED',
     }],
     evidence_documents: sourceEvidence,
-    recipes: [{ id: recipeId, name: 'Recipe' }],
-    recipe_ingredients: [{ id: id(13), recipe_id: recipeId, ingredient_version_id: previousVersionId }],
+    ingredients: [{ id: ingredientId, name: 'Chocolate' }, { id: otherIngredientId, name: 'Oats' }],
+    recipes: [{ id: recipeId, name: 'Bar recipe' }],
+    recipe_ingredients: [
+      { id: id(13), recipe_id: recipeId, ingredient_version_id: previousVersionId },
+      { id: id(24), recipe_id: recipeId, ingredient_version_id: otherVersionId },
+    ],
     products: [{ id: productId, name: 'Product', sku: 'P1' }],
     product_recipes: [{ id: id(14), product_id: productId, recipe_id: recipeId }],
     product_labels: [
@@ -185,11 +194,19 @@ test('assessment persists projected label findings, source evidence, and typed p
         if (query.includes('FROM impact_path_edges')) {
           return { rows: tableRows('impact_path_edges').filter((row) => parameters.includes(row.path_id)) };
         }
-        if (query.startsWith('SELECT detail FROM impact_assessment_unresolved')) return { rows: [] };
+        if (query.startsWith('SELECT detail FROM impact_assessment_unresolved')) {
+          return { rows: tableRows('impact_assessment_unresolved').filter((row) => row.assessment_id === parameters[0]) };
+        }
         if (query.startsWith('UPDATE impact_assessments SET status')) {
           const assessment = tableRows('impact_assessments').find((row) => row.id === parameters[1]);
           if (assessment) assessment.status = parameters[0];
           return { rows: [] };
+        }
+        if (query.startsWith('SELECT id, name AS label FROM ingredients')
+            || query.startsWith('SELECT id, name AS label FROM recipes')) {
+          const table = query.includes('FROM ingredients') ? 'ingredients' : 'recipes';
+          return { rows: tableRows(table).filter((row) => parameters.includes(row.id))
+            .map((row) => ({ id: row.id, label: row.name })) };
         }
         if (query.startsWith('SELECT id,') || query.startsWith('SELECT a.id,')
             || query.startsWith('SELECT pl.id,') || query.startsWith('SELECT l.id,')) return { rows: [] };
@@ -207,21 +224,35 @@ test('assessment persists projected label findings, source evidence, and typed p
     const labelFindings = assessment.findings.filter((finding) => finding.entityType === 'LABEL');
     const labelFinding = labelFindings.find((finding) => finding.entityId === labelId);
     assert.ok(labelFinding);
-    assert.deepEqual(labelFindings.map((finding) => finding.entityId), [labelId]);
+    assert.deepEqual(labelFindings.map((finding) => finding.entityId), [labelId, declaredLabelId]);
     assert.match(labelFinding.description, /Missing Soy \(CONTAINS\)/);
     assert.deepEqual(assessment.impactedLotIds, [lotId]);
     assert.deepEqual(assessment.impactedShipmentIds, [shipmentId]);
     assert.ok(labelFinding.evidenceReferences.includes('SPEC-V2'));
     assert.ok(assessment.paths.some((path) => path.edges.some((edge) => edge.relationship === 'INCLUDED_IN_SHIPMENT')));
     assert.equal(tableRows('label_allergens').length, 1);
+    assert.ok(assessment.unresolved.includes('Oats specification is UNVERIFIED.'));
+    assert.ok(assessment.unresolved.includes(`Oats evidence ${evidenceReference} is UNKNOWN.`));
+    assert.ok(!assessment.impactedIngredientIds.includes(otherIngredientId));
+    assert.ok(tableRows('impact_assessment_unresolved').some((row) =>
+      row.detail === `${otherIngredientId} specification is UNVERIFIED.`));
 
     const reloaded = await listImpactAssessment(assessment.id);
     assert.ok(reloaded);
+    assert.deepEqual(reloaded.unresolved, assessment.unresolved);
     assert.deepEqual(reloaded.paths, assessment.paths);
     assert.deepEqual(reloaded.findings.map((finding) => finding.evidenceReferences), assessment.findings.map((finding) => finding.evidenceReferences));
     assert.deepEqual(reloaded.impactedLabelIds, [labelId, declaredLabelId].sort());
     assert.equal(reloaded.severity, assessment.severity);
     assert.equal(reloaded.requiresReview, assessment.requiresReview);
+
+    tableRows('impact_assessment_unresolved').push(
+      { assessment_id: assessment.id, detail: `Recipe ${recipeId} has no ingredient versions.` },
+      { assessment_id: assessment.id, detail: `${id(99)} has no source evidence.` },
+    );
+    const historical = await listImpactAssessment(assessment.id);
+    assert.ok(historical.unresolved.includes('Recipe Bar recipe has no ingredient versions.'));
+    assert.ok(historical.unresolved.includes(`${id(99)} has no source evidence.`));
 
     const rowCountsBeforeRetry = [...tables.values()].map((records) => records.length);
     const duplicate = await createImpactAssessment({

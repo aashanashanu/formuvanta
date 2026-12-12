@@ -1,4 +1,3 @@
-import { token } from '@atlaskit/tokens';
 import { useEffect, useState } from 'react';
 
 import type { FoundationStatus } from '../../../src/shared/contracts';
@@ -67,34 +66,48 @@ function App() {
     }
   }
 
-  const cardStyle = {
-    backgroundColor: token('elevation.surface', '#FFFFFF'),
-    borderColor: token('color.border', '#DFE1E6'),
-  };
-
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-mark" aria-hidden="true">
-          FV
+          <span>F</span>
         </div>
-        <span className="brand-name">FormuVanta</span>
-        <span className="header-label">Quality intelligence</span>
+        <div className="brand-lockup">
+          <span className="brand-name">FormuVanta<span className="brand-period">.</span></span>
+          <span className="brand-caption">QUALITY INTELLIGENCE</span>
+        </div>
+        <span className="header-label">Built for better decisions</span>
       </header>
 
       <main className="dashboard">
-        <p className="eyebrow">OVERVIEW</p>
-        <h1>Ingredient change intelligence</h1>
-        <p className="intro">
-          Trace supplier specification changes through formulations, products,
-          production, and quality review.
-        </p>
+        <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-copy">
+            <p className="hero-eyebrow"><span aria-hidden="true" /> YOUR QUALITY INTELLIGENCE WORKSPACE</p>
+            <h1 id="hero-title">See the change.<br /><span>Trace the impact.</span></h1>
+            <p className="intro">
+              Follow supplier specification changes through formulations, products,
+              production, and quality review.
+            </p>
+            <p className="hero-note">From ingredient to insight <span aria-hidden="true">↗</span></p>
+          </div>
+          <div className="hero-path" aria-hidden="true">
+            <div className="hero-path-heading"><span>THE BIG PICTURE</span><span>01 — 03</span></div>
+            <div className="hero-path-item"><span className="hero-path-number">01</span><span><strong>Specification</strong><small>Understand the change</small></span><span className="hero-path-symbol">✳</span></div>
+            <div className="hero-path-item"><span className="hero-path-number">02</span><span><strong>Impact</strong><small>Connect the dots</small></span><span className="hero-path-symbol">◇</span></div>
+            <div className="hero-path-item"><span className="hero-path-number">03</span><span><strong>Review</strong><small>Bring the evidence together</small></span><span className="hero-path-symbol">↗</span></div>
+          </div>
+        </section>
 
-        <section className="foundation-card" style={cardStyle}>
+        <section className="foundation-card">
           <div className="card-heading">
-            <div>
+            <div className="connection-copy">
               <p className="eyebrow">WORKSPACE STATUS</p>
-              <h2>Forge foundation</h2>
+              <h2>Forge connection</h2>
+              <p className="status-message" aria-live="polite">
+                {connection.kind === 'loading'
+                  ? 'Checking the Forge backend connection…'
+                  : connection.message}
+              </p>
             </div>
             <span className={`status-pill status-${connection.kind}`}>
               <span className="status-dot" aria-hidden="true" />
@@ -105,26 +118,20 @@ function App() {
                   : 'Connection error'}
             </span>
           </div>
-
-          <p className="status-message" aria-live="polite">
-            {connection.kind === 'loading'
-              ? 'Checking the Forge backend connection…'
-              : connection.message}
-          </p>
           {connection.kind === 'ready' && connection.demoSeedAvailable && (
-            <div>
+            <div className="seed-actions">
               <button type="button" onClick={seedDemo} disabled={seedPending}>
                 {seedPending ? 'Queuing demo data…' : 'Load synthetic demo data'}
               </button>
-              <p role="status">{seedStatus}</p>
+                  {seedStatus && <p role="status">{seedStatus}</p>}
             </div>
           )}
         </section>
         {connection.kind === 'ready' && (
           <>
             <nav className="primary-tabs" aria-label="Primary workspace">
-              <button type="button" className={view === 'impact' ? 'active' : ''} onClick={() => setView('impact')}>Impact workspace</button>
-              <button type="button" className={view === 'registry' ? 'active' : ''} onClick={() => {
+              <button type="button" aria-pressed={view === 'impact'} className={view === 'impact' ? 'active' : ''} onClick={() => setView('impact')}>Impact workspace</button>
+              <button type="button" aria-pressed={view === 'registry'} className={view === 'registry' ? 'active' : ''} onClick={() => {
                 setView('registry');
                 setRegistryVisited(true);
               }}>Specification registry</button>

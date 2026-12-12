@@ -19,11 +19,13 @@ interface CreationClaimRow {
   quality_task_id: string;
   jira_marker: string;
   project_key: string;
+  issue_type_id: string | null;
   actor_account_id: string;
   jira_issue_id: string | null;
   jira_issue_key: string | null;
   state: string;
   claim_token: string;
+  safe_to_remove: number;
 }
 interface JiraIssue {
   id: string;
@@ -71,6 +73,9 @@ export interface QualityTaskView {
 
 export interface ProjectSetting {
   projectKey: string | null;
+  issueTypeId: string | null;
+  projectName: string | null;
+  issueTypeName: string | null;
 }
 
 function deterministicId(kind: string, key: string): string {
@@ -101,6 +106,72 @@ function objectValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+export async function searchJiraProjects(query: string): Promise<{ key: string; name: string }[]> {
+  if (query.length > 100) throw new Error('Project search must be at most 100 characters.');
+  const response = await api.asUser().requestJira(
+    route`/rest/api/3/project/search?query=${query}&maxResults=100`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (!response.ok) throw new Error(`Jira project search failed (${response.status}).`);
+  const body = objectValue(await response.json());
+  if (!body || !Array.isArray(body.values)) throw new Error('Jira returned an invalid project search response.');
+  return body.values.map((value) => {
+    const project = objectValue(value);
+    if (!project || typeof project.key !== 'string' || typeof project.name !== 'string') {
+      throw new Error('Jira returned an invalid project.');
+    }
+    return { key: project.key, name: project.name };
+  });
+}
+
+export async function listJiraIssueTypes(projectKey: string): Promise<{ id: string; name: string }[]> {
+  validateKey(projectKey, 'projectKey', 1, 20);
+  if (!/^[A-Z][A-Z0-9]+$/.test(projectKey)) throw new Error('Invalid Jira project key.');
+  const types: { id: string; name: string }[] = [];
+  let startAt = 0;
+  for (;;) {
+    const response = await api.asUser().requestJira(
+      route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes?startAt=${startAt}&maxResults=100`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (!response.ok) throw new Error(`Jira issue type lookup failed (${response.status}). Check project access and create-issue permission.`);
+    const body = objectValue(await response.json());
+    if (!body || !Array.isArray(body.issueTypes) || typeof body.total !== 'number') {
+      throw new Error('Jira returned invalid issue type metadata.');
+    }
+    for (const value of body.issueTypes) {
+      const type = objectValue(value);
+      if (!type || typeof type.id !== 'string' || typeof type.name !== 'string' || typeof type.subtask !== 'boolean') {
+        throw new Error('Jira returned an invalid issue type.');
+      }
+      if (!type.subtask) types.push({ id: type.id, name: type.name });
+    }
+    startAt += body.issueTypes.length;
+    if (startAt >= body.total) return types;
+    if (body.issueTypes.length === 0 || startAt > 1000) throw new Error('Jira issue type pagination could not be completed.');
+  }
+}
+
+export async function searchJiraReviewers(query: string): Promise<{ accountId: string; displayName: string }[]> {
+  validateKey(query.trim(), 'Reviewer search', 1, 100);
+  const { projectKey } = await getProjectSetting();
+  if (!projectKey) throw new Error('Configure a Jira project before searching for reviewers.');
+  const response = await api.asUser().requestJira(
+    route`/rest/api/3/user/assignable/search?project=${projectKey}&query=${query.trim()}&maxResults=1000`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (!response.ok) throw new Error(`Jira reviewer search failed (${response.status}). Check project assignment permissions.`);
+  const body: unknown = await response.json();
+  if (!Array.isArray(body)) throw new Error('Jira returned an invalid reviewer search response.');
+  return body.flatMap((value) => {
+    const user = objectValue(value);
+    if (!user || typeof user.accountId !== 'string' || typeof user.displayName !== 'string' || typeof user.active !== 'boolean') {
+      throw new Error('Jira returned an invalid reviewer.');
+    }
+    return user.active ? [{ accountId: user.accountId, displayName: user.displayName }] : [];
+  });
+}
+
 function jiraStatusFromFields(fields: unknown): string {
   const status = objectValue(objectValue(fields)?.status)?.name;
   if (typeof status !== 'string' || status.length === 0 || status.length > 100) {
@@ -114,7 +185,7 @@ async function findJiraIssues(projectKey: string, marker: string, reconcileIds: 
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      jql: `project = ${projectKey} AND labels = "${marker}"`,
+      jql: `project = ${JSON.stringify(projectKey)} AND labels = "${marker}"`,
       fields: ['status'],
       maxResults: 2,
       ...(reconcileIds.length > 0 ? { reconcileIssues: reconcileIds } : {}),
@@ -152,6 +223,7 @@ async function setCreationState(
   await sql.prepare(
     `UPDATE quality_issue_creation_claims
      SET state = ?, claim_token = ?,
+         ${state === 'UNCERTAIN' ? 'safe_to_remove = 0,' : ''}
          claim_expires_at = ${delayedRetry ? 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)' : 'CURRENT_TIMESTAMP'}
      WHERE quality_task_id = ?`,
   ).bindParams(state, claimToken, taskId).execute();
@@ -161,17 +233,18 @@ async function ensureCreationClaim(
   taskId: string,
   marker: string,
   projectKey: string,
+  issueTypeId: string | null,
   actor: string,
 ): Promise<CreationClaimRow> {
   await sql.prepare(
     `INSERT INTO quality_issue_creation_claims
-       (quality_task_id, jira_marker, project_key, actor_account_id, state, claim_token, claim_expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       (quality_task_id, jira_marker, project_key, actor_account_id, state, claim_token, claim_expires_at, issue_type_id, safe_to_remove)
+     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 1)
      ON DUPLICATE KEY UPDATE quality_task_id = quality_task_id`,
-  ).bindParams(taskId, marker, projectKey, actor, 'READY', '').execute();
+  ).bindParams(taskId, marker, projectKey, actor, 'READY', '', issueTypeId).execute();
   const result = await sql.prepare<CreationClaimRow>(
-    `SELECT quality_task_id, jira_marker, project_key, actor_account_id,
-            jira_issue_id, jira_issue_key, state, claim_token
+    `SELECT quality_task_id, jira_marker, project_key, issue_type_id, actor_account_id,
+            jira_issue_id, jira_issue_key, state, claim_token, safe_to_remove
      FROM quality_issue_creation_claims WHERE quality_task_id = ?`,
   ).bindParams(taskId).execute();
   const claim = result.rows[0];
@@ -197,7 +270,8 @@ async function acquireCreationClaim(taskId: string): Promise<string | null> {
   const token = randomUUID();
   await sql.prepare(
     `UPDATE quality_issue_creation_claims
-     SET state = ?, claim_token = ?, claim_expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)
+     SET safe_to_remove = CASE WHEN state = 'READY' THEN safe_to_remove ELSE 0 END,
+         state = ?, claim_token = ?, claim_expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE)
      WHERE quality_task_id = ? AND (
        state = ? OR
        (state IN (?, ?) AND claim_expires_at < CURRENT_TIMESTAMP)
@@ -242,6 +316,7 @@ async function createOrReconcileJiraIssue(input: {
   taskId: string;
   marker: string;
   projectKey: string;
+  issueTypeId: string | null;
   actor: string;
   findingId: string;
   assessmentId: string;
@@ -249,7 +324,10 @@ async function createOrReconcileJiraIssue(input: {
   summary: string;
   description: string;
 }): Promise<JiraIssue> {
-  const claim = await ensureCreationClaim(input.taskId, input.marker, input.projectKey, input.actor);
+  const claim = await ensureCreationClaim(input.taskId, input.marker, input.projectKey, input.issueTypeId, input.actor);
+  if (claim.state === 'REMOVING' || claim.state === 'REMOVED') {
+    throw new Error('This pending review was removed and cannot be retried.');
+  }
   const issues = await findJiraIssues(claim.project_key, claim.jira_marker);
   if (issues.length > 1) {
     throw new Error('Multiple Jira issues share this request marker; no issue was linked. Manual reconciliation is required.');
@@ -286,7 +364,7 @@ async function createOrReconcileJiraIssue(input: {
           project: { key: claim.project_key },
           summary: input.summary,
           description: adfText(input.description),
-          issuetype: { name: 'Task' },
+          issuetype: claim.issue_type_id ? { id: claim.issue_type_id } : { name: 'Task' },
           assignee: { accountId: input.reviewerAccountId },
           labels: [claim.jira_marker],
         },
@@ -297,8 +375,9 @@ async function createOrReconcileJiraIssue(input: {
     throw new Error('Jira issue creation outcome is uncertain. Retry later to reconcile by its request marker.', { cause });
   }
   if (!response.ok) {
-    await setCreationState(input.taskId, response.status >= 500 ? 'UNCERTAIN' : 'READY', token, response.status >= 500);
-    throw new Error(`Jira issue creation failed (${response.status}). The task can be retried safely.`);
+    const uncertain = response.status !== 400;
+    await setCreationState(input.taskId, uncertain ? 'UNCERTAIN' : 'READY', token, uncertain);
+    throw new Error(`Jira issue creation failed (${response.status}). Check project permissions, the issue type, and any required Jira fields. The task can be retried safely.`);
   }
   const created = objectValue(await response.json());
   if (typeof created?.id !== 'string' || typeof created.key !== 'string'
@@ -343,36 +422,69 @@ export async function getProjectSetting(): Promise<ProjectSetting> {
   const result = await sql.prepare<SettingRow>(
     'SELECT setting_value FROM app_settings WHERE setting_key = ?',
   ).bindParams('jira.projectKey').execute();
-  return { projectKey: result.rows[0]?.setting_value ?? null };
+  const value = result.rows[0]?.setting_value;
+  if (!value) return { projectKey: null, issueTypeId: null, projectName: null, issueTypeName: null };
+  if (!value.startsWith('{')) return { projectKey: value, issueTypeId: null, projectName: null, issueTypeName: null };
+  const setting = objectValue(JSON.parse(value));
+  if (!setting || typeof setting.projectKey !== 'string' || typeof setting.issueTypeId !== 'string') {
+    throw new Error('Stored Jira project configuration is invalid.');
+  }
+  return {
+    projectKey: setting.projectKey, issueTypeId: setting.issueTypeId,
+    projectName: typeof setting.projectName === 'string' ? setting.projectName : null,
+    issueTypeName: typeof setting.issueTypeName === 'string' ? setting.issueTypeName : null,
+  };
 }
 
-export async function setProjectSetting(projectKey: string, confirm: boolean, actor: string): Promise<ProjectSetting> {
+export async function setProjectSetting(projectKey: string, issueTypeId: string, confirm: boolean, actor: string): Promise<ProjectSetting> {
   validateConfirmation(confirm);
   validateKey(projectKey, 'projectKey', 1, 20);
   if (!/^[A-Z][A-Z0-9]+$/.test(projectKey)) {
     throw new Error('Jira project key must be uppercase letters and digits.');
   }
+  validateKey(issueTypeId, 'issueTypeId', 1, 32);
+  const types = await listJiraIssueTypes(projectKey);
+  const issueType = types.find((type) => type.id === issueTypeId);
+  if (!issueType) {
+    throw new Error('Select an available non-subtask issue type for this project.');
+  }
+  const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectKey}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error(`Jira project lookup failed (${response.status}).`);
+  const project = objectValue(await response.json());
+  if (!project || project.key !== projectKey || typeof project.name !== 'string') {
+    throw new Error('Jira returned an invalid project.');
+  }
+  const setting = { projectKey, issueTypeId, projectName: project.name, issueTypeName: issueType.name };
+  const value = JSON.stringify(setting);
   await sql.prepare(
     `INSERT INTO app_settings (setting_key, setting_value)
      VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?`,
-  ).bindParams('jira.projectKey', projectKey, projectKey).execute();
+  ).bindParams('jira.projectKey', value, value).execute();
   await sql.prepare(
     `INSERT INTO audit_events (id, assessment_id, actor_account_id, action, entity_type, entity_id, details)
      VALUES (?, NULL, ?, ?, ?, ?, ?)`,
   ).bindParams(
-    deterministicId('audit', `${actor}:jira-project:${projectKey}`),
+    randomUUID(),
     actor, 'CONFIGURE_JIRA_PROJECT', 'APP_SETTING', 'jira.projectKey',
-    JSON.stringify({ projectKey }),
+    JSON.stringify({ projectKey, issueTypeId }),
   ).execute();
-  return { projectKey };
+  return setting;
 }
 
-export async function listQualityTasks(): Promise<QualityTaskView[]> {
+export async function listQualityTasks(assessmentId: string): Promise<QualityTaskView[]> {
+  validateUuid(assessmentId, 'assessmentId');
   const tasks = await sql.prepare<TaskRow>(
-    `SELECT id, finding_id, status, reviewer_account_id, idempotency_key
-     FROM quality_tasks ORDER BY idempotency_key, id LIMIT 501`,
-  ).execute();
-  if (tasks.rows.length > 500) throw new Error('Quality task registry exceeds the supported limit.');
+    `SELECT t.id, t.finding_id, t.status, t.reviewer_account_id, t.idempotency_key
+     FROM quality_tasks t
+     INNER JOIN impact_findings f ON f.id = t.finding_id
+     LEFT JOIN quality_issue_creation_claims c ON c.quality_task_id = t.id
+     WHERE f.assessment_id = ? AND (c.state IS NULL OR c.state <> 'REMOVED'
+       OR EXISTS (SELECT 1 FROM approvals a WHERE a.quality_task_id = t.id))
+     ORDER BY t.idempotency_key, t.id LIMIT 501`,
+  ).bindParams(assessmentId).execute();
+  if (tasks.rows.length > 500) throw new Error('Assessment quality tasks exceed the supported limit.');
   const views: QualityTaskView[] = [];
   for (const task of tasks.rows) {
     const links = await sql.prepare<LinkRow>(
@@ -402,6 +514,45 @@ export async function listQualityTasks(): Promise<QualityTaskView[]> {
         : view.findingId,
     };
   });
+}
+
+export async function removePendingQualityTask(qualityTaskId: string, confirm: boolean, actor: string): Promise<void> {
+  validateConfirmation(confirm);
+  validateUuid(qualityTaskId, 'qualityTaskId');
+  const task = await sql.prepare<{ assessment_id: string }>(
+    `SELECT f.assessment_id FROM quality_tasks t
+     INNER JOIN impact_findings f ON f.id = t.finding_id WHERE t.id = ?`,
+  ).bindParams(qualityTaskId).execute();
+  if (task.rows.length !== 1) throw new Error('Quality task not found.');
+
+  const token = randomUUID();
+  await sql.prepare(
+    `UPDATE quality_issue_creation_claims
+     SET state = ?, claim_token = ?
+     WHERE quality_task_id = ? AND state = ? AND safe_to_remove = 1
+       AND jira_issue_id IS NULL AND jira_issue_key IS NULL
+       AND NOT EXISTS (SELECT 1 FROM jira_links WHERE quality_task_id = ?)
+       AND NOT EXISTS (SELECT 1 FROM approvals WHERE quality_task_id = ?)`,
+  ).bindParams('REMOVING', token, qualityTaskId, 'READY', qualityTaskId, qualityTaskId).execute();
+  const claim = await sql.prepare<{ state: string; claim_token: string }>(
+    'SELECT state, claim_token FROM quality_issue_creation_claims WHERE quality_task_id = ?',
+  ).bindParams(qualityTaskId).execute();
+  if (claim.rows[0]?.state === 'REMOVED') return;
+  if (claim.rows[0]?.state !== 'REMOVING') {
+    throw new Error('This pending review cannot be safely removed. Retry Jira reconciliation first; its creation outcome may be uncertain or it may have a decision.');
+  }
+
+  await sql.prepare(
+    `INSERT INTO audit_events (id, assessment_id, actor_account_id, action, entity_type, entity_id, details)
+     VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+  ).bindParams(
+    deterministicId('audit', `${qualityTaskId}:pending-removed`), task.rows[0].assessment_id,
+    actor, 'REMOVE_PENDING_JIRA_REVIEW', 'QUALITY_TASK', qualityTaskId,
+    JSON.stringify({ reason: 'Jira issue creation did not succeed' }),
+  ).execute();
+  await sql.prepare(
+    'UPDATE quality_issue_creation_claims SET state = ? WHERE quality_task_id = ? AND state = ?',
+  ).bindParams('REMOVED', qualityTaskId, 'REMOVING').execute();
 }
 
 function adfText(text: string): { type: 'doc'; version: 1; content: object[] } {
@@ -519,6 +670,7 @@ export async function createReviewTask(input: {
     taskId: task.id,
     marker,
     projectKey: setting.projectKey,
+    issueTypeId: setting.issueTypeId,
     actor,
     findingId: input.findingId,
     assessmentId: findingRow.assessment_id,

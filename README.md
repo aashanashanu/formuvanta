@@ -52,18 +52,18 @@ Forge environments and any future secrets/configuration are managed through Forg
 
 ## Status
 
-Phases 0–8 are implemented and Phase 9 (production distribution) is in progress; see [IMPLEMENTATION_STATUS.md](./docs/IMPLEMENTATION_STATUS.md).
+The implementation is complete across the product workflow, quality integrations, and operational testing. See [IMPLEMENTATION_STATUS.md](./docs/IMPLEMENTATION_STATUS.md).
 
 ## Legal
 
 - [Privacy Policy](./docs/PRIVACY_POLICY.md)
 - [Terms of Service](./docs/TERMS_OF_SERVICE.md)
 
-## Judge setup
+## Installation and setup
 
-A full walkthrough is in the [Judge Guide](./docs/JUDGE_GUIDE.md). In short:
+A full walkthrough is in the [Setup Guide](./docs/SETUP_GUIDE.md). In short:
 
-1. Install the app on a Jira Cloud site using the installation link supplied with the submission (site admin rights required).
+1. Install the app on a Jira Cloud site using the distribution link (site admin rights required).
 2. Open **Apps → FormuVanta** from Jira. The first load can take up to a minute.
 3. As a Jira administrator, select **Load synthetic demo data**, confirm, then reload after a few seconds. The Overview should show 30 ingredients and 8 suppliers. The data is synthetic, and the button refuses to run if the site already has its own suppliers, ingredients, or products.
 4. Open **Change Simulator**, choose the Dark Chocolate specification change that adds soy, and run the simulation. The impact graph, affected products, labels, and lots are calculated deterministically; nothing is certified safe and nothing is released or modified.

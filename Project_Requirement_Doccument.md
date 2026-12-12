@@ -2,42 +2,24 @@
 
 **Product name:** FormuVanta  
 **Product category:** Apps for Specialized Industries  
-**Hackathon:** Atlassian Codegeist 2026  
-**Target bonus prizes:** Best Agents + Best app with Atlassian MCP  
-**Deadline:** December 22, 2026, 12:00 PM Pacific
 
 **Tagline:** One ingredient changes. Every consequence becomes visible.
 
-**Product description:** FormuVanta is an AI-powered ingredient and formulation change intelligence platform for food manufacturers. It detects supplier specification changes, traces their effects across nested ingredients, recipes, products, labels, production lots and shipments, and coordinates evidence-backed quality reviews through Jira and Rovo.
+**Product description:** FormuVanta is an ingredient and formulation change intelligence platform for food manufacturers. It detects supplier specification changes, traces their effects across nested ingredients, recipes, products, labels, production lots and shipments, and coordinates evidence-backed quality reviews through Jira and Rovo.
 
 ---
 
-# 1. Hackathon objectives and non-negotiable requirements
+# 1. Product objectives and non-negotiable requirements
 
 The application MUST:
 
 1. Be built using Atlassian Forge.
 2. Integrate with at least one Atlassian product or platform capability. FormuVanta will integrate with Jira and Rovo.
 3. Be a working, installable application, not a static prototype.
-4. Support installation by judges through a Forge distribution installation link.
-5. Include a publicly accessible YouTube demonstration video under five minutes.
-6. Include complete installation and configuration instructions for judges.
-7. Demonstrate meaningful use of Forge and Atlassian capabilities.
-8. Be original work owned by the entrant, with third-party licenses respected.
-
-Target prizes:
-
-- Specialized Industries category.
-- Best Agents: implement a Rovo agent using the supported Forge Rovo modules.
-- Best Atlassian MCP: expose useful FormuVanta operations through `rovo:mcp`.
-
-Judging dimensions to optimize:
-
-- Technological implementation.
-- Product design and completeness.
-- Real-world impact.
-- Innovation.
-- Presentation and demonstration quality.
+4. Support installation through a Forge distribution link.
+5. Include complete installation and configuration instructions.
+6. Demonstrate meaningful use of Forge and Atlassian capabilities.
+7. Preserve third-party licenses and respect original work.
 
 Do not optimize for the number of screens or lines of code. Optimize for a complete, credible, working business workflow.
 
@@ -123,7 +105,6 @@ Use a Forge-native architecture. Do not create a separate AWS backend, external 
 ```mermaid
 flowchart TB
     USER["Quality / Supplier / Manufacturing Users"]
-    JUDGE["Hackathon Judges"]
 
     subgraph ATL["Atlassian Cloud"]
         JIRA["Jira"]
@@ -144,7 +125,6 @@ flowchart TB
     end
 
     USER --> UI
-    JUDGE --> UI
     UI --> BRIDGE
     BRIDGE --> RES
     RES --> ENGINE
@@ -557,7 +537,7 @@ Suggested seed:
 - 15 shipments.
 - 5 specification change scenarios.
 
-Use synthetic data only. Do not depend on live supplier systems, external food databases or external regulatory data for the hackathon MVP.
+Use synthetic data only. Do not depend on live supplier systems, external food databases or external regulatory data.
 
 Primary demo scenario:
 
@@ -647,8 +627,6 @@ formuvanta/
 │   ├── DATA_MODEL.md
 │   ├── API_CONTRACTS.md
 │   ├── SECURITY.md
-│   ├── JUDGE_INSTALLATION.md
-│   └── DEMO_SCRIPT.md
 ├── sql/
 │   └── migrations/
 ├── src/
@@ -852,9 +830,7 @@ Acceptance:
 - Fresh installation works.
 - Logs provide enough information to diagnose failures.
 
-## Phase 9 — Production deployment and judge installation
-
-This phase is mandatory for Codegeist.
+## Phase 9 — Production deployment and external installation
 
 Tasks:
 1. Finalize production-ready manifest and permissions.
@@ -864,7 +840,7 @@ Tasks:
 5. Select FormuVanta.
 6. Open Distribution.
 7. Edit Distribution controls.
-8. Select **Sharing** so external judges can install.
+8. Select **Sharing** so external users can install.
 9. Complete app details.
 10. Select Jira as the installation product.
 11. Save changes.
@@ -872,55 +848,21 @@ Tasks:
 13. Test the link using a separate eligible Atlassian site/admin.
 14. Confirm installation and app launch.
 15. Confirm synthetic demo data is initialized.
-16. Confirm Jira and Rovo features work in the judge environment.
+16. Confirm Jira and Rovo features work in the external environment.
 
 Important:
-- Installation must be possible by judges outside the app owner's organization.
+- Installation must be possible for users outside the app owner's organization.
 - The installing user must be an Atlassian site admin.
 - The app must be deployed to production before enabling sharing.
-- If multiple Atlassian products are selected, judges must install it on all required products.
-- Do not rely on your developer site being available to judges.
+- If multiple Atlassian products are selected, external users must install it on all required products.
+- Do not rely on the developer site being available to external users.
 
 Acceptance:
 - External test admin can install FormuVanta.
-- App launches on the judge test site.
+- App launches on the external test site.
 - Main scenario works without developer intervention.
 - Installation link is documented.
 - No hidden setup steps are required.
-
-## Phase 10 — Submission and presentation
-
-Prepare:
-- Public YouTube demo under five minutes.
-- Devpost project description.
-- Installation link.
-- Judge installation instructions.
-- Required Atlassian configuration steps.
-- Main technology explanation.
-- Specialized Industries category selection.
-- Best Agents bonus write-up.
-- Atlassian MCP bonus write-up.
-- Screenshots and architecture diagram.
-- GitHub repository and README.
-
-Suggested demo flow:
-1. Introduce the food-manufacturing problem.
-2. Show the supplier specification change.
-3. Compare previous and proposed specifications.
-4. Run impact analysis.
-5. Show affected products, labels, lots and shipments.
-6. Explore the interactive graph.
-7. Ask Rovo Investigator to explain the impact.
-8. Create a Jira review task.
-9. Show evidence and audit history.
-10. Explain the MCP integration.
-
-Acceptance:
-- Demo is under five minutes.
-- Video is public on YouTube.
-- Judges can install and test the application.
-- All submission fields are complete.
-- Submission is completed before the deadline.
 
 # 15. Time allocation
 
@@ -937,7 +879,6 @@ Target schedule:
 | Dec 19 | Phase 7: Rovo and MCP |
 | Dec 20 | Phase 8: testing |
 | Dec 21 | Phase 9: production deployment and installation test |
-| Dec 22 | Phase 10: final demo and submission |
 
 Prioritize the complete primary workflow over optional features.
 
@@ -961,10 +902,8 @@ FormuVanta is ready only when:
 - [ ] Unknown data is never treated as safe.
 - [ ] All required scenarios pass.
 - [ ] Production deployment succeeds.
-- [ ] External judge installation succeeds.
-- [ ] Judge instructions are complete.
-- [ ] Public demo video is under five minutes.
-- [ ] Devpost submission is complete.
+- [ ] External installation succeeds.
+- [ ] Installation instructions are complete.
 
 # 17. Instructions to GitHub Copilot
 
@@ -1001,4 +940,4 @@ At the end of each phase:
 - Update implementation status.
 - Stop and wait for approval before starting the next phase.
 
-The goal is a complete, working, judge-installable Atlassian Forge application—not merely a codebase that compiles.
+The goal is a complete, working, externally installable Atlassian Forge application—not merely a codebase that compiles.

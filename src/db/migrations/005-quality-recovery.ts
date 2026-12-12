@@ -17,4 +17,12 @@ export const QUALITY_RECOVERY_SCHEMA: SchemaOperation[] = [
       UNIQUE KEY uq_quality_issue_marker (jira_marker)
     )`,
   },
+  {
+    name: 'v034_add_quality_claim_issue_type',
+    ddl: 'ALTER TABLE quality_issue_creation_claims ADD COLUMN issue_type_id VARCHAR(32)',
+  },
+  {
+    name: 'v035_add_quality_claim_removal_safety',
+    ddl: 'ALTER TABLE quality_issue_creation_claims ADD COLUMN safe_to_remove TINYINT NOT NULL DEFAULT 0',
+  },
 ];

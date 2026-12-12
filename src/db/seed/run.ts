@@ -1,9 +1,12 @@
 import { sql } from '@forge/sql';
 
-import { executeSeed } from './execute';
-import { nutricraftSeed } from './nutricraft';
+import { executeSeed, renameLegacySeedRows } from './execute';
+import { legacyNutricraftNames, nutricraftSeed } from './nutricraft';
 
 export async function seedNutricraft(): Promise<void> {
+  await renameLegacySeedRows(legacyNutricraftNames(), async (query, values) => {
+    await sql.prepare(query).bindParams(...values).execute();
+  });
   await executeSeed(nutricraftSeed(), {
     async exists(query, values) {
       const result = await sql.prepare<{ id: string }>(query).bindParams(...values).execute();

@@ -19,8 +19,8 @@ import type { FoundationStatus } from './shared/contracts';
 import { createImpactAssessment, listImpactAssessment, listImpactAssessments } from './db/repositories/impact';
 import { getDashboard, listAudit, listProductionAndShipments, listProductsAndLabels } from './db/repositories/ui';
 import {
-  createReviewTask, getProjectSetting, listQualityTasks, recordQualityDecision,
-  refreshQualityTaskStatus, setProjectSetting,
+  createReviewTask, getProjectSetting, listQualityTasks, recordQualityDecision, removePendingQualityTask,
+  refreshQualityTaskStatus, setProjectSetting, searchJiraProjects, listJiraIssueTypes, searchJiraReviewers,
 } from './db/repositories/quality';
 
 const resolver = new Resolver();
@@ -212,17 +212,42 @@ resolver.define('getQualityProjectSetting', async ({ context }) => {
 
 resolver.define('configureQualityProject', async ({ payload, context }) => {
   if (typeof payload !== 'object' || payload === null
-      || typeof payload.projectKey !== 'string' || payload.confirm !== true) {
-    throw new Error('A project key and explicit confirmation are required.');
+      || typeof payload.projectKey !== 'string' || typeof payload.issueTypeId !== 'string' || payload.confirm !== true) {
+    throw new Error('A project, issue type, and explicit confirmation are required.');
   }
-  return setProjectSetting(payload.projectKey, true, await requireJiraAdmin(context.accountId));
+  return setProjectSetting(payload.projectKey, payload.issueTypeId, true, await requireJiraAdmin(context.accountId));
 });
 
-resolver.define('listQualityTasks', async ({ context }) => {
-  if (typeof context.accountId !== 'string' || context.accountId.length === 0) {
-    throw new Error('An authenticated user is required.');
+resolver.define('searchQualityProjects', async ({ payload, context }) => {
+  if (typeof payload !== 'object' || payload === null || typeof payload.query !== 'string') {
+    throw new Error('A project search query is required.');
   }
-  return listQualityTasks();
+  await requireJiraAdmin(context.accountId);
+  return searchJiraProjects(payload.query);
+});
+
+resolver.define('listQualityIssueTypes', async ({ payload, context }) => {
+  if (typeof payload !== 'object' || payload === null || typeof payload.projectKey !== 'string') {
+    throw new Error('A project is required.');
+  }
+  await requireJiraAdmin(context.accountId);
+  return listJiraIssueTypes(payload.projectKey);
+});
+
+resolver.define('searchQualityReviewers', async ({ payload, context }) => {
+  if (typeof payload !== 'object' || payload === null || typeof payload.query !== 'string') {
+    throw new Error('A reviewer search query is required.');
+  }
+  await requireJiraAdmin(context.accountId);
+  return searchJiraReviewers(payload.query);
+});
+
+resolver.define('listQualityTasks', async ({ payload, context }) => {
+  if (typeof context.accountId !== 'string' || context.accountId.length === 0
+      || typeof payload !== 'object' || payload === null || typeof payload.assessmentId !== 'string') {
+    throw new Error('An authenticated user and assessment ID are required.');
+  }
+  return listQualityTasks(payload.assessmentId);
 });
 
 resolver.define('refreshQualityTaskStatus', async ({ payload, context }) => {
@@ -233,6 +258,14 @@ resolver.define('refreshQualityTaskStatus', async ({ payload, context }) => {
   }
   await requireJiraAdmin(context.accountId);
   return refreshQualityTaskStatus(payload.qualityTaskId);
+});
+
+resolver.define('removePendingQualityTask', async ({ payload, context }) => {
+  if (typeof payload !== 'object' || payload === null
+      || typeof payload.qualityTaskId !== 'string' || payload.confirm !== true) {
+    throw new Error('A quality task ID and explicit confirmation are required.');
+  }
+  await removePendingQualityTask(payload.qualityTaskId, true, await requireJiraAdmin(context.accountId));
 });
 
 resolver.define('createQualityReviewTask', async ({ payload, context }) => {

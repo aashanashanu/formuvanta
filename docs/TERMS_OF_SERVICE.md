@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-10
 
-By installing or using FormuVanta (the "App"), you agree to these terms. The App is provided for evaluation as part of the Atlassian Codegeist 2026 hackathon.
+By installing or using FormuVanta (the "App"), you agree to these terms. The App is provided for evaluation.
 
 ## 1. The service
 

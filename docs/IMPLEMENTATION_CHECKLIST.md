@@ -12,4 +12,3 @@ Progress is tracked in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md). C
 - [x] Phase 7 — Rovo Investigator and Forge MCP
 - [x] Phase 8 — Hardening and scenario testing
 - [ ] Phase 9 — Production distribution and external installation
-- [ ] Phase 10 — Submission and presentation

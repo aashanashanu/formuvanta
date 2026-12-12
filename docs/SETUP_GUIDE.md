@@ -1,6 +1,6 @@
-# FormuVanta Judge Guide
+# FormuVanta Setup Guide
 
-This guide takes about 15 minutes. It walks through installing FormuVanta, loading synthetic demo data, running the soy-change scenario, creating a Jira review issue, and using the Rovo agent and MCP tools.
+This guide walks through installing FormuVanta, loading the optional synthetic data, running the soy-change scenario, creating a Jira review issue, and using the Rovo agent and MCP tools.
 
 All data is synthetic. FormuVanta is decision support only: it never certifies food safety, never releases or disposes lots, and never edits label declarations.
 
@@ -12,7 +12,7 @@ All data is synthetic. FormuVanta is decision support only: it never certifies f
 
 ## Part 1 — Install
 
-1. Open the installation link from the submission and choose your Jira site.
+1. Open the distribution link and choose your Jira site.
 2. Accept the permissions: `read:permission:jira` (checks whether you are an admin), `read:jira-work` (refreshes the linked Jira issue status), and `write:jira-work` (creates a review issue only after you confirm).
 3. Wait about one minute for the database migrations to finish.
 
@@ -23,7 +23,7 @@ All data is synthetic. FormuVanta is decision support only: it never certifies f
 3. Wait about 20 seconds, then reload the page.
 4. **Expected:** the Overview shows **30 ingredients, 8 suppliers, 5 open specification changes**.
 
-Clicking the button again is safe; it does not duplicate data.
+Clicking the button again does not duplicate data. On older demo datasets, reseeding also replaces unchanged numbered placeholder names with fictional, realistic names; manually changed names are not overwritten and may cause a conflict.
 
 ## Part 3 — Run the soy-change scenario
 
@@ -43,11 +43,11 @@ Story: the supplier of *Dark Chocolate* issues a new specification that adds soy
 ## Part 4 — Create a Jira review issue
 
 1. In **Impact Explorer**, select a finding.
-2. Open **Quality Workflows**. Enter your Jira project key and click **Configure project**.
-3. Paste the Atlassian account ID of the intended reviewer. You can find it in the URL of the person's Jira profile: `/jira/people/<accountId>`.
-4. Click **Create Jira quality review** and confirm the prompt. Creation never happens without confirmation.
-5. **Expected:** a Jira issue in your project, linked in the Tasks list. Repeating the action does not create a duplicate.
-6. Use **Needs review**, **Confirm finding** or **Dismiss finding** to record a human decision. These are recorded with your account and audit event. No release or disposition is performed.
+2. Click **Create Jira review**. A Jira administrator first searches for a project, selects an available issue type, and saves the configuration.
+3. Search for the reviewer by name and select an assignable user.
+4. Click **Create Jira quality review** and confirm the finding, project, and reviewer. Creation never happens without confirmation.
+5. **Expected:** a Jira issue in your project. Select its issue key in **Tasks and decisions** to open it in Jira. Use the retry action for a pending issue rather than starting a new review.
+6. Use **Needs review**, **Confirm finding** or **Dismiss finding** to record a human decision and rationale. These are recorded with your account and audit event. No release or disposition is performed.
 
 ## Part 5 — Rovo agent
 
@@ -85,6 +85,6 @@ To try them:
 - **Blank or loading page:** wait up to a minute on first load and reload.
 - **Demo button refused:** you are not a Jira admin, or the site already holds non-demo suppliers, ingredients, or products. Use a fresh Jira site.
 - **Counts still zero:** the seed job is queued; wait a little longer and reload.
-- **Review creation fails:** make sure the project key exists and you have permission to create issues in it.
+- **Review creation fails:** check Jira project and assignment permissions, and whether the selected issue type requires additional fields. Jira project configuration can require fields that FormuVanta does not supply.
 
 See also the [Privacy Policy](./PRIVACY_POLICY.md) and [Terms of Service](./TERMS_OF_SERVICE.md).

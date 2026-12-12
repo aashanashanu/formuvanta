@@ -17,18 +17,35 @@ function deterministicId(kind: string, key: string): string {
   return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
 }
 
-async function withEntityNames(assessmentId: string, findings: ImpactFinding[]): Promise<{ findings: ImpactFinding[]; label?: string }> {
+const UNRESOLVED_ENTITY = /^(Recipe )?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s)/i;
+
+async function withEntityNames(assessmentId: string, findings: ImpactFinding[], unresolved: string[]): Promise<{
+  findings: ImpactFinding[]; unresolved: string[]; label?: string;
+}> {
+  const unresolvedRefs = unresolved.flatMap((item) => {
+    const match = item.match(UNRESOLVED_ENTITY);
+    return match ? [{ type: match[1] ? 'RECIPE' : 'INGREDIENT', id: match[2] }] : [];
+  });
   const labels = await resolveEntityLabels([
     ...findings.map((item) => ({ type: item.entityType, id: item.entityId })),
+    ...unresolvedRefs,
     { type: 'IMPACT_ASSESSMENT', id: assessmentId },
   ]);
-  const byId = idLabelMap(labels);
+  const findingKeys = new Set([
+    ...findings.map((item) => nameKey(item.entityType, item.entityId)),
+    nameKey('IMPACT_ASSESSMENT', assessmentId),
+  ]);
+  const byId = idLabelMap(new Map([...labels].filter(([key]) => findingKeys.has(key))));
   return {
     label: labels.get(nameKey('IMPACT_ASSESSMENT', assessmentId)),
     findings: findings.map((item) => ({
       ...item,
       entityName: labels.get(nameKey(item.entityType, item.entityId)),
       description: replaceIdsWithLabels(item.description, byId),
+    })),
+    unresolved: unresolved.map((item) => item.replace(UNRESOLVED_ENTITY, (prefix, recipe: string | undefined, id: string) => {
+      const label = labels.get(nameKey(recipe ? 'RECIPE' : 'INGREDIENT', id));
+      return label ? `${recipe ?? ''}${label}` : prefix;
     })),
   };
 }
@@ -672,7 +689,7 @@ export async function createImpactAssessment(input: {
     'UPDATE impact_assessments SET status = ? WHERE id = ?',
   ).bindParams('COMPLETE', assessmentId).execute();
 
-  const named = await withEntityNames(assessmentId, result.findings);
+  const named = await withEntityNames(assessmentId, result.findings, result.unresolved);
   const persistedPaths = await loadImpactPaths(assessmentId);
   return {
     id: assessmentId,
@@ -682,7 +699,7 @@ export async function createImpactAssessment(input: {
     comparison,
     severity: result.severity,
     requiresReview: result.requiresReview,
-    unresolved: result.unresolved,
+    unresolved: named.unresolved,
     findings: named.findings,
     paths: persistedPaths,
     impactedIngredientIds: unique(graph.nestedIngredients.map((item) => item.ingredientId)),
@@ -734,12 +751,12 @@ export async function listImpactAssessment(assessmentId: string): Promise<Impact
   ]);
   const allEvidenceReferences = evidenceReferences.length > 0 ? evidenceReferences
     : unique([...before.evidence, ...after.evidence].map((item) => item.reference));
+  const unresolved = unresolvedRows.length > 0 ? unresolvedRows : comparison.unresolved;
   const named = await withEntityNames(row.id, findings.rows.map((item) => ({
     ...item,
     evidenceReferences: findingEvidence.get(item.id) ?? allEvidenceReferences,
-  })));
+  })), unresolved);
   const mapped = named.findings;
-  const unresolved = unresolvedRows.length > 0 ? unresolvedRows : comparison.unresolved;
   return {
     id: row.id,
     label: named.label,
@@ -755,7 +772,7 @@ export async function listImpactAssessment(assessmentId: string): Promise<Impact
                 : severity === 'MEDIUM' ? 'MEDIUM' : 'LOW', 'LOW'),
     requiresReview: comparison.requiresReview || unresolved.length > 0
       || mapped.some((item) => item.entityType === 'LABEL'),
-    unresolved,
+    unresolved: named.unresolved,
     findings: mapped,
     paths,
     impactedIngredientIds: mapped.filter((item) => item.entityType === 'INGREDIENT').map((item) => item.entityId),

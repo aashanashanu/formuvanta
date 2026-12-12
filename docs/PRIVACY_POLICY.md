@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-10
 
-FormuVanta is an Atlassian Forge app for Jira Cloud that helps food-quality teams trace ingredient specification changes. It is provided for the Atlassian Codegeist 2026 hackathon.
+FormuVanta is an Atlassian Forge app for Jira Cloud that helps food-quality teams trace ingredient specification changes.
 
 ## Where data lives
 
